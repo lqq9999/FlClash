@@ -280,19 +280,30 @@ class ProxiesAction extends _$ProxiesAction {
     }
     _seededProfileId = profileId;
     final prefix = '$profileId|';
-    final testUrl = ref.read(
+    final defaultTestUrl = ref.read(
       patchClashConfigProvider.select((state) => state.testUrl),
     );
-    final existing = ref.read(delayDataSourceProvider)[testUrl] ?? const {};
+    // Delays live under each group's own testUrl, so seed the cache into
+    // every known url; seeding only the default left other groups blank
+    // after switching away and back.
+    final testUrls = <String>{
+      defaultTestUrl,
+      for (final group in ref.read(groupsProvider))
+        if (group.testUrl != null && group.testUrl!.isNotEmpty)
+          group.testUrl!,
+    };
+    final delayMap = ref.read(delayDataSourceProvider);
     final seed = <Delay>[
-      for (final entry in ModStore.delayCache.entries)
-        if (entry.key.startsWith(prefix) &&
-            !existing.containsKey(entry.key.substring(prefix.length)))
-          Delay(
-            name: entry.key.substring(prefix.length),
-            url: testUrl,
-            value: entry.value[0],
-          ),
+      for (final testUrl in testUrls)
+        for (final entry in ModStore.delayCache.entries)
+          if (entry.key.startsWith(prefix) &&
+              !(delayMap[testUrl] ?? const {})
+                  .containsKey(entry.key.substring(prefix.length)))
+            Delay(
+              name: entry.key.substring(prefix.length),
+              url: testUrl,
+              value: entry.value[0],
+            ),
     ];
     if (seed.isNotEmpty) {
       ref.read(delayDataSourceProvider.notifier).setDelays(seed);
@@ -650,6 +661,7 @@ class ProxiesAction extends _$ProxiesAction {
         ref.read(coreStatusProvider) != CoreStatus.connected) {
       return;
     }
+    _seedDelayCache(ref.read(currentProfileIdProvider), force: true);
     if (!_autoTestingGroups.add(groupName)) return;
     try {
       final groups = ref.read(groupsProvider);

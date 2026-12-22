@@ -35,9 +35,7 @@ Future<void> showManualRuleSheet(
   final profileId = ref.read(currentProfileIdProvider);
   final spec = _ruleFor(trackerInfo);
   if (profileId == null || spec == null) return;
-  final existing = ref
-      .read(profileRulesProvider(profileId))
-      .value
+  Rule? findExisting(List<Rule>? rules) => rules
       ?.where(
         (rule) =>
             rule.content == spec.content &&
@@ -45,6 +43,27 @@ Future<void> showManualRuleSheet(
                 rule.ruleAction == RuleAction.DOMAIN),
       )
       .firstOrNull;
+  final profileExisting =
+      findExisting(ref.read(profileRulesProvider(profileId)).value);
+  final globalExisting = findExisting(ref.read(globalRulesProvider).value);
+  final scope = await showNestedSheet<String>(
+    context,
+    builder: (context) => SelectionSheet<String>(
+      title: '分流规则：${spec.content}',
+      sections: const [
+        SelectionSection(
+          label: '生效范围',
+          items: ['profile', 'global'],
+        ),
+      ],
+      labelBuilder: (item) => item == 'global' ? '全局（所有订阅）' : '当前订阅',
+      selectedOf: (_) => 'profile',
+      onSelected: (item) => Navigator.of(context).pop(item),
+    ),
+  );
+  if (scope == null) return;
+  final isGlobal = scope == 'global';
+  final existing = isGlobal ? globalExisting : profileExisting;
   final groups = ref.read(groupsProvider);
   final targets = <String>[
     'DIRECT',
@@ -57,7 +76,10 @@ Future<void> showManualRuleSheet(
     builder: (context) => SelectionSheet<String>(
       title: '分流规则：${spec.content}',
       sections: [
-        SelectionSection(label: '目标策略组', items: targets),
+        SelectionSection(
+          label: isGlobal ? '目标策略组（全局）' : '目标策略组（当前订阅）',
+          items: targets,
+        ),
         if (existing != null)
           const SelectionSection(items: [_deleteMarker]),
       ],
@@ -68,7 +90,9 @@ Future<void> showManualRuleSheet(
     ),
   );
   if (picked == null) return;
-  final rules = ref.read(profileRulesProvider(profileId).notifier);
+  final RuleListMixin rules = isGlobal
+      ? ref.read(globalRulesProvider.notifier)
+      : ref.read(profileRulesProvider(profileId).notifier);
   if (picked == _deleteMarker) {
     if (existing != null) rules.delAll([existing.id]);
   } else {

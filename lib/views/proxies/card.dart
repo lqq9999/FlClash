@@ -139,6 +139,28 @@ class ProxyCard extends ConsumerWidget {
       }
     }
     final appLocalizations = context.appLocalizations;
+    final delayMap = ref.read(delayDataSourceProvider);
+    final selectedMap = ref.read(selectedMapProvider);
+    final defaultTestUrl = ref.read(
+      patchClashConfigProvider.select((state) => state.testUrl),
+    );
+    String delaySubtitle(String name) {
+      final state = computeProxyDelayState(
+        proxyName: name,
+        testUrl: defaultTestUrl,
+        groups: groups,
+        selectedMap: selectedMap,
+        delayMap: delayMap,
+      );
+      var delay = state.delay;
+      if (delay == 0) {
+        delay = ModStore.delayCache['$profileId|$name']?[0] ?? 0;
+      }
+      if (delay > 0) return '$delay ms';
+      if (delay < 0) return '超时';
+      return '未测速';
+    }
+
     final res = await showNestedSheet<String>(
       context,
       builder: (context) => SelectionSheet<String>(
@@ -151,8 +173,13 @@ class ProxyCard extends ConsumerWidget {
               for (final group in groups)
                 if (!loops(group.name)) group.name,
             ],
+            subtitleBuilder: (_, item) => delaySubtitle(item),
           ),
-          SelectionSection(label: '节点', items: nodeNames.toList()),
+          SelectionSection(
+            label: '节点',
+            items: nodeNames.toList(),
+            subtitleBuilder: (_, item) => delaySubtitle(item),
+          ),
         ],
         labelBuilder: (item) => item.isEmpty ? appLocalizations.none : item,
         selectedOf: (ref) {
