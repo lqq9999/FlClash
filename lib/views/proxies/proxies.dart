@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/mod.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/proxies/list.dart';
@@ -100,6 +101,28 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           onSelected: (iconStyle) =>
               _updateStyle((state) => state.copyWith(iconStyle: iconStyle)),
         ),
+      _optionsMenuItem(
+        glyph: AppGlyphs.bolt,
+        label: '自动测速间隔（本订阅）',
+        options: const [0, 30, 60, 300, 600, 1800],
+        value: ModStore.autoTestIntervalSeconds(
+          ref.watch(currentProfileIdProvider),
+        ),
+        textOf: (seconds) => switch (seconds) {
+          0 => '关',
+          30 => '30秒',
+          60 => '1分钟',
+          300 => '5分钟',
+          600 => '10分钟',
+          _ => '30分钟',
+        },
+        onSelected: (seconds) async {
+          final profileId = ref.read(currentProfileIdProvider);
+          if (profileId == null) return;
+          await ModStore.setAutoTestIntervalSeconds(profileId, seconds);
+          ref.read(autoTestIntervalVersionProvider.notifier).bump();
+        },
+      ),
       PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
@@ -150,6 +173,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   @override
   Widget build(BuildContext context) {
     final style = ref.watch(proxiesStyleSettingProvider);
+    ref.watch(autoTestIntervalVersionProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final isInit = ref.watch(initProvider);
     final isUnlisted =

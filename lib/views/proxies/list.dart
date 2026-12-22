@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math';
 
 import 'package:fl_clash/common/common.dart';
@@ -75,7 +76,11 @@ class _GroupListState extends ConsumerState<_GroupList> {
     _autoScrollToGroup(groupName);
     final unfolded = Set.of(ref.read(unfoldSetProvider))
       ..addOrRemove(groupName);
-    ref.read(proxiesActionProvider.notifier).updateCurrentUnfoldSet(unfolded);
+    final action = ref.read(proxiesActionProvider.notifier);
+    action.updateCurrentUnfoldSet(unfolded);
+    if (unfolded.contains(groupName)) {
+      unawaited(action.maybeAutoTestGroup(groupName));
+    }
   }
 
   double _getGroupOffset(String groupName) {

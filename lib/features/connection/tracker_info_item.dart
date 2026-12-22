@@ -4,7 +4,9 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'manual_rule.dart';
 import 'tracker_app_well.dart';
 import 'tracker_clock.dart';
 import 'tracker_menu.dart';
@@ -64,6 +66,16 @@ List<PopupMenuItem> trackerInfoMenuItems(
             : null,
         onPressed: () => hideHost(trackerInfo),
       ),
+    PopupMenuItem(
+      glyph: AppGlyphs.link,
+      label: '改分流规则',
+      section: const PopupMenuSection(),
+      onPressed: () => showManualRuleSheet(
+        formHost,
+        ProviderScope.containerOf(formHost),
+        trackerInfo,
+      ),
+    ),
     if (metadata.mitm)
       PopupMenuItem(
         glyph: AppGlyphs.eye,

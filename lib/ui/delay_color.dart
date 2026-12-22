@@ -5,7 +5,9 @@ extension DelayColorScheme on ColorScheme {
   Color? delayColor(int? delay) {
     if (delay == null) return null;
     if (delay < 0) return error;
-    if (delay < 600) return success;
-    return warning;
+    if (delay < 200) return success;
+    if (delay < 500) return Color.lerp(success, warning, 0.55);
+    if (delay < 1000) return Color.lerp(warning, error, 0.45);
+    return error;
   }
 }

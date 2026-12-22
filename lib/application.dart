@@ -9,6 +9,7 @@ import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/manager/hotkey_manager.dart';
 import 'package:fl_clash/manager/manager.dart';
 import 'package:fl_clash/plugins/app.dart';
+import 'package:fl_clash/providers/mod.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/ui.dart';
@@ -115,6 +116,7 @@ class ApplicationState extends ConsumerState<Application> {
   void _autoUpdateProfilesTask() {
     _autoUpdateProfilesTaskTimer = Timer(const Duration(minutes: 20), () async {
       await ref.read(resourcesActionProvider.notifier).autoUpdate();
+      unawaited(ref.read(backupActionProvider.notifier).maybeAutoBackup());
       if (!mounted) {
         return;
       }
@@ -150,6 +152,7 @@ class ApplicationState extends ConsumerState<Application> {
           appSettingProvider.select((state) => state.locale),
         );
         final themeProps = ref.watch(themeSettingProvider);
+        final animationsOff = ref.watch(animationSpeedProvider) == 3;
         final textScale = themeProps.textScale;
         final prismApp = PrismApp(
           debugShowCheckedModeBanner: false,
@@ -161,11 +164,20 @@ class ApplicationState extends ConsumerState<Application> {
             GlobalWidgetsLocalizations.delegate,
           ],
           builder: (context, child) {
-            return buildManagerStack(
+            return MediaQuery(
+              data: MediaQuery.of(
+                context,
+              ).copyWith(
+                disableAnimations:
+                    animationsOff ||
+                    MediaQuery.of(context).disableAnimations,
+              ),
+              child: buildManagerStack(
               isDesktop: system.isDesktop,
               onConnectivityChanged: _handleConnectivityChanged,
               terminateSignals: _terminateSignals,
-              child: child!,
+                child: child!,
+              ),
             );
           },
           title: appTitle(developerBuild: ref.watch(isDeveloperBuildProvider)),

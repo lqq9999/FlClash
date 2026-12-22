@@ -120,6 +120,46 @@ class DAVTransport {
     return bytes;
   }
 
+  Future<List<String>> propfind(String path) async {
+    final response = await _send(
+      'PROPFIND',
+      path,
+      collection: true,
+      body: utf8.encode(
+        '<?xml version="1.0" encoding="utf-8"?>'
+        '<propfind xmlns="DAV:"><prop><resourcetype/></prop></propfind>',
+      ),
+      headers: {
+        'Depth': '1',
+        Headers.contentTypeHeader: 'application/xml; charset=utf-8',
+      },
+      accept: const {207},
+    );
+    final text = response.data?.toString() ?? '';
+    final names = <String>[];
+    for (final match in RegExp(
+      r'<(?:[^:>]+:)?href>([^<]+)</(?:[^:>]+:)?href>',
+      caseSensitive: false,
+    ).allMatches(text)) {
+      var href = match[1]!.trim();
+      href = href
+          .replaceAll('&amp;', '&')
+          .replaceAll('&lt;', '<')
+          .replaceAll('&gt;', '>')
+          .replaceAll('&quot;', '"')
+          .replaceAll('&apos;', "'");
+      final segments = href.split('/').where((part) => part.isNotEmpty);
+      if (segments.isEmpty) continue;
+      final name = Uri.decodeComponent(segments.last);
+      if (!names.contains(name)) names.add(name);
+    }
+    return names;
+  }
+
+  Future<void> delete(String path) async {
+    await _send('DELETE', path, accept: const {200, 204, 404});
+  }
+
   /// Some servers answer a plain GET with a 206 that spans the whole object.
   static bool _coversWhole(String? contentRange, int length) {
     final match = RegExp(

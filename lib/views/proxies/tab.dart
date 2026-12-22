@@ -128,9 +128,9 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
       if (!mounted) {
         return;
       }
-      ref
-          .read(proxiesActionProvider.notifier)
-          .updateCurrentGroupName(group.name);
+      final action = ref.read(proxiesActionProvider.notifier);
+      action.updateCurrentGroupName(group.name);
+      unawaited(action.maybeAutoTestGroup(group.name));
     });
   }
 

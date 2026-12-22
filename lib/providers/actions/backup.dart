@@ -17,6 +17,39 @@ class BackupAction extends _$BackupAction {
     });
   }
 
+  bool _autoBackupRunning = false;
+
+  /// Daily/weekly WebDAV backup, checked on launch and on the periodic
+  /// timer. The app must be opened; there is no background task.
+  Future<void> maybeAutoBackup() async {
+    if (_autoBackupRunning) return;
+    await ModStore.ensureLoaded();
+    final days = ModStore.webDavAutoBackupDays;
+    if (days <= 0) return;
+    final dav = ref.read(davSettingProvider);
+    if (dav == null) return;
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - ModStore.webDavLastBackupAt <
+        Duration(days: days).inMilliseconds) {
+      return;
+    }
+    _autoBackupRunning = true;
+    try {
+      final ok = await backup((archivePath) async {
+        await DAVClient(dav).uploadWithRotation(archivePath);
+        return true;
+      });
+      if (ok) await ModStore.setWebDavLastBackupAt(now);
+    } catch (e) {
+      commonPrint.log(
+        'auto webdav backup error ${e.toString()}',
+        logLevel: LogLevel.warning,
+      );
+    } finally {
+      _autoBackupRunning = false;
+    }
+  }
+
   Future<bool> restore(RestoreOption option, BackupFetch fetch) {
     return _withWorkDir((workDir) async {
       final archivePath = await fetch(join(workDir, 'download.zip'));
@@ -86,6 +119,7 @@ class BackupAction extends _$BackupAction {
         .tailscale(authKey: '')
         .toJson();
     configMap['version'] = await preferences.getVersion();
+    configMap['modEntries'] = await ModStore.exportEntries();
     final archivePath = join(workDir, 'backup.zip');
     try {
       await backupTask((
@@ -135,6 +169,20 @@ class BackupAction extends _$BackupAction {
     }
     if (config != null) {
       _restoreSettings(config, configMap?['patchClashConfig']);
+      final modEntries = configMap?['modEntries'];
+      if (modEntries is Map) {
+        await ModStore.importEntries(
+          modEntries.map((key, value) => MapEntry('$key', value)),
+        );
+        await ref.read(animationSpeedProvider.notifier).reload();
+        ref.read(chainDialersVersionProvider.notifier).bump();
+        ref.read(autoTestIntervalVersionProvider.notifier).bump();
+      }
+    }
+    if (ref.read(isStartProvider)) {
+      ref
+          .read(setupActionProvider.notifier)
+          .applyProfileDebounce(silence: true);
     }
     if (data.snapshot == null) return;
     final action = ref.read(mitmModulesActionProvider.notifier);

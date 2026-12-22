@@ -6,6 +6,7 @@ import 'package:fl_clash/pages/error.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform;
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:native/native.dart';
@@ -16,6 +17,7 @@ import 'bootstrap.dart';
 import 'plugins/app.dart';
 import 'providers/app_data.dart';
 import 'common/common.dart';
+import 'common/mod_store.dart';
 import 'common/preferences_store.dart';
 import 'common/window.dart';
 import 'manager/held_escape_guard.dart';
@@ -40,6 +42,8 @@ void main() {
         });
       };
       try {
+        await ModStore.ensureLoaded();
+        timeDilation = ModStore.animationTimeDilation;
         await RustLib.init();
         final version = await system.init(() => app!.getDeviceInfo());
         final container = await bootstrap.init(version);

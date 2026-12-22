@@ -38,6 +38,12 @@ class ProxiesAction extends _$ProxiesAction {
 
   Completer<void> _groupsSnapshot = Completer<void>()..complete();
 
+  bool _autoSortArmed = false;
+  Timer? _continuousTimer;
+  int _lastContinuousAt = 0;
+  final Set<String> _autoTestingGroups = {};
+  int? _seededProfileId;
+
   @override
   void build() {
     ref.onDispose(() => _delayWindow?.cancelled.complete());
@@ -47,6 +53,25 @@ class ProxiesAction extends _$ProxiesAction {
         cancelDelayTests();
       }
     });
+    ref.listen(currentProfileIdProvider, (_, next) {
+      _seedDelayCache(next);
+      _lastContinuousAt = 0;
+    });
+    ref.listen(currentPageLabelProvider, (_, next) {
+      if (next == PageLabel.proxies) {
+        _onEnterProxiesPage();
+      }
+    });
+    _continuousTimer = Timer.periodic(
+      const Duration(seconds: 5),
+      (_) => _continuousTick(),
+    );
+    ref.onDispose(() => _continuousTimer?.cancel());
+    unawaited(
+      ModStore.ensureLoaded().then((_) {
+        if (ref.mounted) _seedDelayCache(ref.read(currentProfileIdProvider));
+      }),
+    );
   }
 
   void cancelDelayTests() {
@@ -187,9 +212,12 @@ class ProxiesAction extends _$ProxiesAction {
 
   Future<void> _buildGroups() async {
     try {
-      final sortType = ref.read(
+      final styleSortType = ref.read(
         proxiesStyleSettingProvider.select((state) => state.sortType),
       );
+      final sortType = _autoSortArmed && styleSortType == ProxiesSortType.none
+          ? ProxiesSortType.delay
+          : styleSortType;
       final DelayMap delayMap = sortType == ProxiesSortType.delay
           ? ref.read(delayDataSourceProvider)
           : const {};
@@ -236,7 +264,39 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   void setDelays(Iterable<Delay> delays) {
-    ref.read(delayDataSourceProvider.notifier).setDelays(delays);
+    final list = delays.toList();
+    ref.read(delayDataSourceProvider.notifier).setDelays(list);
+    final profileId = ref.read(currentProfileIdProvider);
+    for (final delay in list) {
+      if (delay.value != null) {
+        ModStore.recordDelay(profileId, delay.name, delay.value!);
+      }
+    }
+  }
+
+  void _seedDelayCache(int? profileId, {bool force = false}) {
+    if (profileId == null || (!force && _seededProfileId == profileId)) {
+      return;
+    }
+    _seededProfileId = profileId;
+    final prefix = '$profileId|';
+    final testUrl = ref.read(
+      patchClashConfigProvider.select((state) => state.testUrl),
+    );
+    final existing = ref.read(delayDataSourceProvider)[testUrl] ?? const {};
+    final seed = <Delay>[
+      for (final entry in ModStore.delayCache.entries)
+        if (entry.key.startsWith(prefix) &&
+            !existing.containsKey(entry.key.substring(prefix.length)))
+          Delay(
+            name: entry.key.substring(prefix.length),
+            url: testUrl,
+            value: entry.value[0],
+          ),
+    ];
+    if (seed.isNotEmpty) {
+      ref.read(delayDataSourceProvider.notifier).setDelays(seed);
+    }
   }
 
   Future<void> changeProxy({
@@ -373,22 +433,27 @@ class ProxiesAction extends _$ProxiesAction {
   }
 
   /// A tap on one node does not wait behind the tests already queued.
-  Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) {
-    return _runDelayTests([
+  Future<void> proxyDelayTest(Proxy proxy, [String? testUrl]) async {
+    await _runDelayTests([
       (proxies: [proxy], testUrl: testUrl),
     ], queued: false);
+    await _autoSwitchInvalidSelected();
   }
 
   Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
     await _runDelayTests([(proxies: proxies, testUrl: testUrl)]);
+    _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
+    await _autoSwitchInvalidSelected();
   }
 
   Future<void> delayTestGroups(List<Group> groups) async {
     await _runDelayTests([
       for (final group in groups) (proxies: group.all, testUrl: group.testUrl),
     ]);
+    _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
+    await _autoSwitchInvalidSelected();
   }
 
   Future<void> delayTestPageGroup(
@@ -505,7 +570,7 @@ class ProxiesAction extends _$ProxiesAction {
         abort: window.cancelled.future,
       );
       if (!window.cancelled.isCompleted) {
-        ref.read(delayDataSourceProvider.notifier).setDelay(delayOf(result));
+        setDelays([delayOf(result)]);
       }
     } catch (error) {
       if (window.cancelled.isCompleted) {
@@ -517,6 +582,186 @@ class ProxiesAction extends _$ProxiesAction {
       );
       if (error is CoreMethodException && error.isCoreUnavailable) {
         cancelDelayTests();
+      }
+    }
+  }
+
+  List<Proxy> _expandLeafProxies(Group group, List<Group> groups) {
+    final seen = <String>{};
+    final result = <Proxy>[];
+    void visit(Group current, Set<String> path) {
+      if (!path.add(current.name)) return;
+      for (final proxy in current.all) {
+        final sub = groups.getGroup(proxy.name);
+        if (sub != null) {
+          visit(sub, path);
+        } else if (proxy.name == 'DIRECT' ||
+            isRealProxy(proxy, {for (final g in groups) g.name})) {
+          if (seen.add(proxy.name)) result.add(proxy);
+        }
+      }
+      path.remove(current.name);
+    }
+
+    visit(group, {});
+    return result;
+  }
+
+  bool _isFresh(String proxyName, int windowMillis) {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return false;
+    final entry = ModStore.delayCache['$profileId|$proxyName'];
+    if (entry == null) return false;
+    return DateTime.now().millisecondsSinceEpoch - entry[1] < windowMillis;
+  }
+
+  int _freshWindowMillis() {
+    final interval = ModStore.autoTestIntervalSeconds(
+      ref.read(currentProfileIdProvider),
+    );
+    final windowSeconds = interval > 300 ? interval : 300;
+    return windowSeconds * 1000;
+  }
+
+  void _onEnterProxiesPage() {
+    _seedDelayCache(ref.read(currentProfileIdProvider), force: true);
+    final profile = ref.read(currentProfileProvider);
+    final groups = ref.read(groupsProvider);
+    final style = ref.read(proxiesStyleSettingProvider);
+    if (style.type == ProxiesType.tab) {
+      final name = profile?.currentGroupName;
+      if (name != null && name.isNotEmpty) {
+        unawaited(maybeAutoTestGroup(name));
+      }
+    } else {
+      for (final name in profile?.unfoldSet ?? const <String>{}) {
+        if (groups.getGroup(name) != null) {
+          unawaited(maybeAutoTestGroup(name));
+        }
+      }
+    }
+  }
+
+  /// Enter/switch-group auto test: stale leaves only, skipped when at
+  /// least 70% of the group's leaves are fresh.
+  Future<void> maybeAutoTestGroup(String groupName) async {
+    if (ref.read(currentPageLabelProvider) != PageLabel.proxies ||
+        !ref.read(appVisibleProvider) ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    if (!_autoTestingGroups.add(groupName)) return;
+    try {
+      final groups = ref.read(groupsProvider);
+      final group = groups.getGroup(groupName);
+      if (group == null) return;
+      final leaves = _expandLeafProxies(group, groups);
+      if (leaves.isEmpty) return;
+      final window = _freshWindowMillis();
+      final stale = [
+        for (final proxy in leaves)
+          if (!_isFresh(proxy.name, window)) proxy,
+      ];
+      if (stale.length * 10 <= leaves.length * 3) return;
+      await delayTest(stale, group.testUrl);
+    } finally {
+      _autoTestingGroups.remove(groupName);
+    }
+  }
+
+  void _continuousTick() {
+    final interval = ModStore.autoTestIntervalSeconds(
+      ref.read(currentProfileIdProvider),
+    );
+    if (interval <= 0 ||
+        ref.read(currentPageLabelProvider) != PageLabel.proxies ||
+        !ref.read(appVisibleProvider) ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    final now = DateTime.now().millisecondsSinceEpoch;
+    if (now - _lastContinuousAt < interval * 1000) return;
+    if (_delayWindow != null && _delayWindow!.probes.isNotEmpty) return;
+    final profile = ref.read(currentProfileProvider);
+    final groups = ref.read(groupsProvider);
+    Group? group;
+    final style = ref.read(proxiesStyleSettingProvider);
+    if (style.type == ProxiesType.tab) {
+      group = groups.getGroup(profile?.currentGroupName ?? '');
+    } else {
+      for (final name in profile?.unfoldSet ?? const <String>{}) {
+        group = groups.getGroup(name);
+        if (group != null) break;
+      }
+    }
+    if (group == null) return;
+    _lastContinuousAt = now;
+    final leaves = _expandLeafProxies(group, groups);
+    if (leaves.isEmpty) return;
+    unawaited(
+      _runDelayTests([(proxies: leaves, testUrl: group.testUrl)]).then(
+        (_) => _autoSwitchInvalidSelected(),
+      ),
+    );
+  }
+
+  /// Selector group whose pick just tested dead (and is hidden) moves to
+  /// the fastest live real proxy; subgroups only when no real proxy lives.
+  Future<void> _autoSwitchInvalidSelected() async {
+    final hide = ref.read(
+      proxiesStyleSettingProvider.select((state) => state.hideTimeoutProxies),
+    );
+    if (!hide) return;
+    final groups = ref.read(groupsProvider);
+    final selectedMap = ref.read(selectedMapProvider);
+    final delayMap = ref.read(delayDataSourceProvider);
+    final defaultTestUrl = ref.read(
+      patchClashConfigProvider.select((state) => state.testUrl),
+    );
+    final groupNames = {for (final g in groups) g.name};
+    for (final group in groups) {
+      if (group.type != GroupType.Selector ||
+          group.name.contains('回家')) {
+        continue;
+      }
+      final selected = group.getCurrentSelectedName(
+        selectedMap[group.name] ?? '',
+      );
+      if (selected.isEmpty || groupNames.contains(selected)) continue;
+      final testUrl = group.testUrl.takeFirstValid([defaultTestUrl]);
+      final delays = delayMap[testUrl] ?? const <String, int?>{};
+      final selectedDelay = delays[selected];
+      if (selectedDelay == null || selectedDelay > 0) continue;
+      if (!_isFresh(selected, _freshWindowMillis())) continue;
+      String? bestName;
+      var bestDelay = 1 << 62;
+      String? bestGroupName;
+      var bestGroupDelay = 1 << 62;
+      for (final proxy in group.all) {
+        if (proxy.name == selected) continue;
+        if (isRealProxy(proxy, groupNames)) {
+          final delay = delays[proxy.name];
+          if (delay != null && delay > 0 && delay < bestDelay) {
+            bestDelay = delay;
+            bestName = proxy.name;
+          }
+        } else if (groupNames.contains(proxy.name)) {
+          final state = computeProxyDelayState(
+            proxyName: proxy.name,
+            testUrl: testUrl,
+            groups: groups,
+            selectedMap: selectedMap,
+            delayMap: delayMap,
+          );
+          if (state.delay > 0 && state.delay < bestGroupDelay) {
+            bestGroupDelay = state.delay;
+            bestGroupName = proxy.name;
+          }
+        }
+      }
+      final target = bestName ?? bestGroupName;
+      if (target != null) {
+        await changeProxy(groupName: group.name, proxyName: target);
       }
     }
   }

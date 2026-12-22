@@ -254,7 +254,9 @@ void main() {
     final gap = (_hct(rose.warning).hue - _hct(rose.error).hue).abs();
     expect(gap, greaterThan(25));
     expect(rose.delayColor(120), rose.success);
-    expect(rose.delayColor(800), rose.warning);
+    expect(rose.delayColor(800), Color.lerp(rose.warning, rose.error, 0.45));
+    expect(rose.delayColor(300), Color.lerp(rose.success, rose.warning, 0.55));
+    expect(rose.delayColor(1500), rose.error);
     expect(rose.delayColor(-1), rose.error);
   });
 

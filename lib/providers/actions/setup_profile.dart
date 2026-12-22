@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:fl_clash/common/common.dart';
@@ -63,7 +64,10 @@ class SetupProfileBuilder {
                 _ref.read(profileProvider(profileId))?.scriptId,
           )
         : Recipe(source: await _writeSource(setupState));
-    return source.withPatch(
+    final effectiveSource = profileId != null && type != ProfileType.custom
+        ? await _withChainDialers(source, profileId)
+        : source;
+    return effectiveSource.withPatch(
       recipePatchOf(
         PatchInputs(
           patchConfig: inputs.patchConfig,
@@ -81,6 +85,54 @@ class SetupProfileBuilder {
         ),
       ),
       hostEffects: !_ref.read(isDeveloperBuildProvider),
+    );
+  }
+
+  /// Chain dialers for subscription proxies ride a generated wrapper
+  /// script: the user's own script runs first, then dialer-proxy is set
+  /// by proxy name. Names that no longer exist are skipped silently.
+  Future<Recipe> _withChainDialers(Recipe source, int profileId) async {
+    await ModStore.ensureLoaded();
+    final dialers = ModStore.chainDialersOfProfile(profileId);
+    if (dialers.isEmpty) return source;
+    final userScript = source.script == null
+        ? ''
+        : await readTextFileTask(source.script!) ?? '';
+    final buffer = StringBuffer()
+      ..writeln(
+        'var __modUserMain = (function () {\n$userScript\n'
+        'return (typeof main === "function") ? main : null;\n})();',
+      )
+      ..writeln('function main(config) {')
+      ..writeln(
+        '  if (__modUserMain) { var __r = __modUserMain(config); '
+        'if (__r) config = __r; }',
+      )
+      ..writeln('  var __dialers = ${json.encode(dialers)};')
+      ..writeln(
+        '  if (config && Array.isArray(config.proxies)) {'
+        ' for (var i = 0; i < config.proxies.length; i++) {'
+        ' var p = config.proxies[i];'
+        ' if (p && __dialers[p.name]) p["dialer-proxy"] = __dialers[p.name];'
+        ' } }',
+      )
+      ..writeln('  return config;')
+      ..writeln('}');
+    final path = await appPath.getScriptPath('mod-dialer-$profileId');
+    final file = File(path);
+    await file.parent.create(recursive: true);
+    final text = buffer.toString();
+    if (!await file.exists() || await file.readAsString() != text) {
+      await file.writeAsStringAtomically(text);
+    }
+    return Recipe(
+      source: source.source,
+      inbounds: source.inbounds,
+      system: source.system,
+      script: path,
+      providers: source.providers,
+      hostEffects: source.hostEffects,
+      patch: source.patch,
     );
   }
 

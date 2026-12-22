@@ -9,6 +9,7 @@ import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/mod.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/ui/ui.dart';
@@ -101,7 +102,10 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final client = _davConnection.client;
     if (client == null) return;
     await _backup((archivePath) async {
-      await client.upload(archivePath);
+      await client.uploadWithRotation(archivePath);
+      await ModStore.setWebDavLastBackupAt(
+        DateTime.now().millisecondsSinceEpoch,
+      );
       return true;
     });
   }
@@ -113,6 +117,35 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     if (option == null || !mounted) return;
     await _restore(option, (downloadPath) async {
       await client.download(downloadPath);
+      return downloadPath;
+    });
+  }
+
+  Future<void> _restoreHistoryOnWebDAV() async {
+    final client = _davConnection.client;
+    if (client == null) return;
+    final List<String> names;
+    try {
+      names = await client.listDatedBackups();
+    } catch (_) {
+      return;
+    }
+    if (!mounted || names.isEmpty) return;
+    final picked = await showNestedSheet<String>(
+      context,
+      builder: (context) => SelectionSheet<String>(
+        title: '历史备份（保留最近 7 份）',
+        sections: [SelectionSection(items: names)],
+        labelBuilder: (item) => item,
+        selectedOf: (_) => null,
+        onSelected: (item) => Navigator.of(context).pop(item),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    final option = await _pickRestoreOption();
+    if (option == null || !mounted) return;
+    await _restore(option, (downloadPath) async {
+      await client.downloadFile(picked, downloadPath);
       return downloadPath;
     });
   }
@@ -219,6 +252,30 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                     _restoreOnWebDAV();
                   },
                   title: Text(appLocalizations.restore),
+                ),
+                ListItem(
+                  onTap: () {
+                    _restoreHistoryOnWebDAV();
+                  },
+                  title: const Text('从历史备份恢复'),
+                  subtitle: const Text('带日期副本，保留最近 7 份'),
+                ),
+                Consumer(
+                  builder: (context, ref, _) {
+                    
+                    return ConfigOptionsItem<int>(
+                      title: (_) => '自动备份',
+                      options: const [0, 1, 7],
+                      textBuilder: (value) => switch (value) {
+                        1 => '每天',
+                        7 => '每周',
+                        _ => '关',
+                      },
+                      selector: webdavAutoDaysProvider,
+                      onChanged: (ref, value) =>
+                          ref.read(webdavAutoDaysProvider.notifier).set(value),
+                    );
+                  },
                 ),
               ],
             ],

@@ -192,6 +192,9 @@ class Bootstrap {
     }
     if (!_bootDecision.isDegraded) {
       unawaited(_container.read(resourcesActionProvider.notifier).autoUpdate());
+      unawaited(
+        _container.read(backupActionProvider.notifier).maybeAutoBackup(),
+      );
     }
     await bootGuard.markRunning();
     unawaited(_container.read(locationPermissionsProvider.notifier).refresh());

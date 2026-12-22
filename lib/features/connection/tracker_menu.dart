@@ -6,6 +6,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'manual_rule.dart';
 import 'tracker_mitm_host.dart';
 import 'tracker_texts.dart';
 
@@ -56,6 +57,16 @@ List<PopupMenuItem> trackerDetailMenuItems(
       copyMenuItem(appLocalizations.copyHost, metadata.host),
     if (destination.isNotEmpty)
       copyMenuItem(appLocalizations.copyDestination, destination),
+    PopupMenuItem(
+      glyph: AppGlyphs.link,
+      label: '改分流规则',
+      section: const PopupMenuSection(),
+      onPressed: () => showManualRuleSheet(
+        context,
+        ProviderScope.containerOf(context),
+        trackerInfo,
+      ),
+    ),
     copyMenuItem(
       appLocalizations.copySummary,
       trackerSummaryText(appLocalizations, trackerInfo),

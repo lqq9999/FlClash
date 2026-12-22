@@ -1,0 +1,226 @@
+import 'dart:async';
+import 'dart:convert';
+
+import 'package:shared_preferences/shared_preferences.dart';
+
+/// Mod-only settings kept in SharedPreferences under `mod_` keys, apart from
+/// the freezed config models so no codegen is needed. The whole preferences
+/// file rides along in the app backup, so these survive backup/restore.
+class ModStore {
+  ModStore._();
+
+  static SharedPreferences? _prefs;
+  static Future<void>? _loading;
+
+  static Future<void> ensureLoaded() {
+    return _loading ??= SharedPreferences.getInstance().then((prefs) {
+      _prefs = prefs;
+    });
+  }
+
+  static bool get isLoaded => _prefs != null;
+
+  // --- Animation speed: 0 standard, 1 fast, 2 extreme, 3 off. ---
+  static int get animationSpeed => _prefs?.getInt('mod_animation_speed') ?? 1;
+
+  static Future<void> setAnimationSpeed(int value) async {
+    await ensureLoaded();
+    await _prefs?.setInt('mod_animation_speed', value);
+  }
+
+  static double get animationTimeDilation => switch (animationSpeed) {
+    0 => 1.0,
+    2 => 0.3,
+    3 => 0.05,
+    _ => 0.5,
+  };
+
+  static bool get animationsDisabled => animationSpeed == 3;
+
+  // --- Delay cache: "profileId|proxyName" -> [delayMs, testedAtMillis]. ---
+  static Map<String, List<int>>? _delayCache;
+
+  static Map<String, List<int>> get delayCache {
+    final cached = _delayCache;
+    if (cached != null) return cached;
+    final raw = _prefs?.getString('mod_delay_cache');
+    final result = <String, List<int>>{};
+    if (raw != null) {
+      try {
+        final decoded = json.decode(raw) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          final value = entry.value;
+          if (value is List && value.length == 2) {
+            result[entry.key] = [
+              (value[0] as num).toInt(),
+              (value[1] as num).toInt(),
+            ];
+          }
+        }
+      } catch (_) {}
+    }
+    return _delayCache = result;
+  }
+
+  static Timer? _delaySaveTimer;
+
+  static void recordDelay(int? profileId, String proxyName, int delay) {
+    if (profileId == null) return;
+    final cache = delayCache;
+    cache['$profileId|$proxyName'] = [
+      delay,
+      DateTime.now().millisecondsSinceEpoch,
+    ];
+    if (cache.length > 3000) {
+      final keys = cache.keys.toList()
+        ..sort((a, b) => cache[a]![1].compareTo(cache[b]![1]));
+      for (final key in keys.take(cache.length - 3000)) {
+        cache.remove(key);
+      }
+    }
+    _delaySaveTimer?.cancel();
+    _delaySaveTimer = Timer(const Duration(seconds: 2), () {
+      unawaited(_saveDelayCache());
+    });
+  }
+
+  static Future<void> _saveDelayCache() async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_delay_cache', json.encode(delayCache));
+  }
+
+  static Future<void> flushDelayCache() async {
+    _delaySaveTimer?.cancel();
+    await _saveDelayCache();
+  }
+
+  // --- Continuous delay-test interval per profile, in seconds (0 = off). ---
+  static Map<String, int> _intMap(String key) {
+    final raw = _prefs?.getString(key);
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: (entry.value as num).toInt(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> _saveIntMap(String key, Map<String, int> value) async {
+    await ensureLoaded();
+    await _prefs?.setString(key, json.encode(value));
+  }
+
+  static int autoTestIntervalSeconds(int? profileId) {
+    if (profileId == null) return 0;
+    return _intMap('mod_auto_test_interval')['$profileId'] ?? 0;
+  }
+
+  static Future<void> setAutoTestIntervalSeconds(
+    int profileId,
+    int seconds,
+  ) async {
+    final map = _intMap('mod_auto_test_interval');
+    if (seconds <= 0) {
+      map.remove('$profileId');
+    } else {
+      map['$profileId'] = seconds;
+    }
+    await _saveIntMap('mod_auto_test_interval', map);
+  }
+
+  // --- Chain dialers: "profileId|proxyName" -> front group/proxy name. ---
+  static Map<String, String> get chainDialers {
+    final raw = _prefs?.getString('mod_chain_dialers');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: entry.value.toString(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String? chainDialerOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    return chainDialers['$profileId|$proxyName'];
+  }
+
+  static Map<String, String> chainDialersOfProfile(int? profileId) {
+    if (profileId == null) return {};
+    final prefix = '$profileId|';
+    return {
+      for (final entry in chainDialers.entries)
+        if (entry.key.startsWith(prefix))
+          entry.key.substring(prefix.length): entry.value,
+    };
+  }
+
+  static Future<void> setChainDialer(
+    int profileId,
+    String proxyName,
+    String? target,
+  ) async {
+    final map = chainDialers;
+    if (target == null || target.isEmpty) {
+      map.remove('$profileId|$proxyName');
+    } else {
+      map['$profileId|$proxyName'] = target;
+    }
+    await ensureLoaded();
+    await _prefs?.setString('mod_chain_dialers', json.encode(map));
+  }
+
+  // --- WebDAV auto backup: interval in days (0 = off) + last run millis. ---
+  static int get webDavAutoBackupDays =>
+      _prefs?.getInt('mod_webdav_auto_days') ?? 0;
+
+  static Future<void> setWebDavAutoBackupDays(int days) async {
+    await ensureLoaded();
+    await _prefs?.setInt('mod_webdav_auto_days', days);
+  }
+
+  static int get webDavLastBackupAt =>
+      _prefs?.getInt('mod_webdav_last_backup_at') ?? 0;
+
+  static Future<void> setWebDavLastBackupAt(int millis) async {
+    await ensureLoaded();
+    await _prefs?.setInt('mod_webdav_last_backup_at', millis);
+  }
+
+  /// Raw mod entries, for explicitly embedding in a backup archive.
+  static Map<String, Object?> exportEntries() {
+    final prefs = _prefs;
+    if (prefs == null) return {};
+    return {
+      for (final key in prefs.getKeys())
+        if (key.startsWith('mod_')) key: prefs.get(key),
+    };
+  }
+
+  static Future<void> importEntries(Map<String, dynamic> entries) async {
+    await ensureLoaded();
+    final prefs = _prefs;
+    if (prefs == null) return;
+    for (final entry in entries.entries) {
+      if (!entry.key.startsWith('mod_')) continue;
+      final value = entry.value;
+      if (value is int) {
+        await prefs.setInt(entry.key, value);
+      } else if (value is String) {
+        await prefs.setString(entry.key, value);
+      } else if (value is bool) {
+        await prefs.setBool(entry.key, value);
+      } else if (value is double) {
+        await prefs.setDouble(entry.key, value);
+      }
+    }
+    _delayCache = null;
+  }
+}

@@ -104,7 +104,7 @@ GroupsState _hideTimeoutProxies(Ref ref, GroupsState groups) {
     value: computeHideTimeout(
       groups: groups.value,
       allGroups: ref.watch(groupsProvider),
-      delayMap: ref.watch(delaysAtLastTestBatchProvider),
+      delayMap: ref.watch(delayDataSourceProvider),
       selectedMap: ref.watch(selectedMapProvider),
       defaultTestUrl: ref.watch(realTestUrlProvider()),
     ),

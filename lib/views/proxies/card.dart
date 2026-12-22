@@ -1,7 +1,10 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/form/form.dart';
+import 'package:fl_clash/models/custom_profile_issues.dart';
 import 'package:fl_clash/models/custom_proxy_names.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/mod.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
@@ -97,12 +100,87 @@ class ProxyCard extends ConsumerWidget {
     globalState.safeRun(() => proxiesAction.addToLocalProxies(proxy.name));
   }
 
+  bool get _chainEligible =>
+      proxy.providerName == null &&
+      !reservedCustomProxyNames.contains(proxy.name) &&
+      GroupTypeExtension.getGroupType(proxy.type) == null &&
+      proxy.type != 'Direct' &&
+      proxy.type != 'Reject' &&
+      proxy.type != 'RejectDrop';
+
+  Future<void> _handleChain(BuildContext context, WidgetRef ref) async {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return;
+    final groups = ref.read(groupsProvider);
+    final dialers = ModStore.chainDialersOfProfile(profileId);
+    final loopOf = dialerLoopsOf(
+      [
+        for (final (index, group) in groups.indexed)
+          ProxyGroup(
+            id: index,
+            name: group.name,
+            type: group.type,
+            proxies: [for (final member in group.all) member.name],
+          ),
+      ],
+      proxy: proxy.name,
+      dialers: dialers,
+    );
+    bool loops(String target) => loopOf(target).isNotEmpty;
+    final groupNames = {for (final group in groups) group.name};
+    final nodeNames = <String>{};
+    for (final group in groups) {
+      for (final member in group.all) {
+        if (member.name != proxy.name &&
+            isRealProxy(member, groupNames) &&
+            !loops(member.name)) {
+          nodeNames.add(member.name);
+        }
+      }
+    }
+    final appLocalizations = context.appLocalizations;
+    final res = await showNestedSheet<String>(
+      context,
+      builder: (context) => SelectionSheet<String>(
+        title: '前置代理',
+        sections: [
+          const SelectionSection(items: ['']),
+          SelectionSection(
+            label: appLocalizations.proxyGroup,
+            items: [
+              for (final group in groups)
+                if (!loops(group.name)) group.name,
+            ],
+          ),
+          SelectionSection(label: '节点', items: nodeNames.toList()),
+        ],
+        labelBuilder: (item) => item.isEmpty ? appLocalizations.none : item,
+        selectedOf: (ref) {
+          ref.watch(chainDialersVersionProvider);
+          return ModStore.chainDialerOf(profileId, proxy.name) ?? '';
+        },
+        onSelected: (item) => Navigator.of(context).pop(item),
+      ),
+    );
+    if (res == null) return;
+    await ModStore.setChainDialer(
+      profileId,
+      proxy.name,
+      res.isEmpty ? null : res,
+    );
+    ref.read(chainDialersVersionProvider.notifier).bump();
+    ref
+        .read(setupActionProvider.notifier)
+        .applyProfileDebounce(silence: true);
+  }
+
   List<PopupMenuItem> _menuItems(
     BuildContext context,
     WidgetRef ref, {
     required bool inUse,
     required bool pinned,
     required bool addable,
+    required bool isCustomProfile,
   }) {
     final appLocalizations = context.appLocalizations;
     return [
@@ -125,6 +203,12 @@ class ProxyCard extends ConsumerWidget {
           glyph: AppGlyphs.listAdd,
           label: appLocalizations.addToLocalProxies,
           onPressed: () => _handleAddToLocalProxies(ref),
+        ),
+      if (!isCustomProfile && _chainEligible)
+        PopupMenuItem(
+          glyph: AppGlyphs.link,
+          label: '前置代理',
+          onPressed: () => _handleChain(context, ref),
         ),
     ];
   }
@@ -165,8 +249,23 @@ class ProxyCard extends ConsumerWidget {
               children: [
                 Flexible(
                   flex: 1,
-                  child: TooltipText(
-                    text: Text(proxy.type, maxLines: 1, style: typeStyle),
+                  child: Consumer(
+                    builder: (context, ref, _) {
+                      ref.watch(chainDialersVersionProvider);
+                      final target = ModStore.chainDialerOf(
+                        ref.watch(currentProfileIdProvider),
+                        proxy.name,
+                      );
+                      return TooltipText(
+                        text: Text(
+                          target == null
+                              ? proxy.type
+                              : '${proxy.type} ⛓$target',
+                          maxLines: 1,
+                          style: typeStyle,
+                        ),
+                      );
+                    },
                   ),
                 ),
                 delayText,
@@ -197,6 +296,7 @@ class ProxyCard extends ConsumerWidget {
             inUse: inUse,
             pinned: pinned,
             addable: _isAddableToLocal(proxy, isCustomProfile: isCustomProfile),
+            isCustomProfile: isCustomProfile,
           ),
           child: Card(
             radius: AppCorner.lg,
@@ -247,8 +347,16 @@ class _ProxyDesc extends ConsumerWidget {
             ).select((state) => state.proxyName),
           )
         : proxy.name;
+    ref.watch(chainDialersVersionProvider);
+    final target = ModStore.chainDialerOf(
+      ref.watch(currentProfileIdProvider),
+      proxy.name,
+    );
+    final base = nodeName == proxy.name
+        ? proxy.type
+        : '${proxy.type}($nodeName)';
     return EmojiText(
-      nodeName == proxy.name ? proxy.type : '${proxy.type}($nodeName)',
+      target == null ? base : '$base ⛓$target',
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style,
@@ -334,6 +442,12 @@ class _DelayTextState extends ConsumerState<_DelayText> {
   @override
   Widget build(BuildContext context) {
     final slot = globalState.measure.textHeight(AppTextStyle.footnote);
+    if (widget.proxy.type == 'Reject' ||
+        widget.proxy.type == 'RejectDrop' ||
+        widget.proxy.name == 'REJECT' ||
+        widget.proxy.name == 'REJECT-DROP') {
+      return SizedBox(height: slot);
+    }
     final delay = ref.watch(
       delayProvider(proxyName: widget.proxy.name, testUrl: widget.testUrl),
     );

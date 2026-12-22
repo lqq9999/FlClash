@@ -77,11 +77,11 @@ double systemTextScaleOf(BuildContext context) {
 /// Milliseconds one manual delay test may take. The Core uses the longest
 /// health-check timeout the config declares for the address instead, so a probe
 /// can outlast the guard below.
-const delayTestTimeoutOptions = [500, 1000, 2000, 5000, 8000];
+const delayTestTimeoutOptions = [500, 1000, 2000, 5000, 8000, 15000, 30000];
 
 const defaultDelayTestTimeout = 8000;
 
-const delayTestGuardDuration = Duration(seconds: 30);
+const delayTestGuardDuration = Duration(seconds: 45);
 
 const delayTimedOutValue = -1;
 
@@ -106,7 +106,7 @@ const downloadTimeoutDuration = Duration(seconds: 20);
 const outboundIpTimeoutDuration = Duration(seconds: 6);
 
 /// Each test in flight holds one of the 200 requests the Core admits at once.
-const maxConcurrentDelayTests = 32;
+const maxConcurrentDelayTests = 40;
 const maxConcurrentImports = 4;
 const maxConcurrentIconLoads = 8;
 

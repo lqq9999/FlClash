@@ -1,6 +1,7 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/providers/config.dart';
+import 'package:fl_clash/providers/mod.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -37,6 +38,8 @@ class ThemeView extends StatelessWidget {
           const _NavigationBarItem(),
           const SizedBox(height: infoSectionSpacing),
           const _TabAnimationItem(),
+          const SizedBox(height: infoSectionSpacing),
+          const _AnimationSpeedItem(),
           const SizedBox(height: infoSectionSpacing),
           const _LiquidGlassItem(),
           const SizedBox(height: infoSectionSpacing),
@@ -241,6 +244,27 @@ class _TabAnimationItem extends ConsumerWidget {
             .read(appSettingProvider.notifier)
             .update((state) => state.copyWith(tabAnimation: value));
       },
+    );
+  }
+}
+
+class _AnimationSpeedItem extends ConsumerWidget {
+  const _AnimationSpeedItem();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    return ConfigOptionsItem<int>(
+      title: (l) => '动画速度',
+      options: const [0, 1, 2, 3],
+      textBuilder: (value) => switch (value) {
+        0 => '标准',
+        2 => '极快',
+        3 => '关闭',
+        _ => '快',
+      },
+      selector: animationSpeedProvider,
+      onChanged: (ref, value) =>
+          ref.read(animationSpeedProvider.notifier).set(value),
     );
   }
 }

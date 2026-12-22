@@ -47,7 +47,68 @@ class DAVClient {
   }
 
   Future<void> download(String localPath) async {
-    final bytes = await _transport.get(backupFile);
+    await downloadFile(fileName, localPath);
+  }
+
+  String get _baseName => fileName.split('/').last;
+
+  ({String stem, String ext}) get _nameParts {
+    final base = _baseName;
+    final dot = base.lastIndexOf('.');
+    return dot <= 0
+        ? (stem: base, ext: '')
+        : (stem: base.substring(0, dot), ext: base.substring(dot));
+  }
+
+  String datedName(DateTime time) {
+    String two(int value) => value.toString().padLeft(2, '0');
+    final parts = _nameParts;
+    return '${parts.stem}-${time.year}${two(time.month)}${two(time.day)}'
+        '-${two(time.hour)}${two(time.minute)}${two(time.second)}'
+        '${parts.ext}';
+  }
+
+  bool _isDatedName(String name) {
+    final parts = _nameParts;
+    return RegExp(
+      '^${RegExp.escape(parts.stem)}-\\d{8}-\\d{6}'
+      '${RegExp.escape(parts.ext)}\$',
+    ).hasMatch(name);
+  }
+
+  /// Latest fixed name plus a dated copy, keeping the newest 7 dated
+  /// copies. Cleanup failures only log; the backup itself already landed.
+  Future<void> uploadWithRotation(String localPath) async {
+    final bytes = await io.File(localPath).readAsBytes();
+    await _transport.mkcol(root);
+    await _transport.put('$root/${datedName(DateTime.now())}', bytes);
+    await _transport.put(backupFile, bytes);
+    try {
+      final dated = (await _transport.propfind(root))
+          .where(_isDatedName)
+          .toList()
+        ..sort((a, b) => b.compareTo(a));
+      for (final name in dated.skip(7)) {
+        await _transport.delete('$root/$name');
+      }
+    } catch (e) {
+      commonPrint.log(
+        'dav rotation cleanup error ${e.toString()}',
+        logLevel: LogLevel.warning,
+      );
+    }
+  }
+
+  Future<List<String>> listDatedBackups() async {
+    final dated = (await _transport.propfind(root))
+        .where(_isDatedName)
+        .toList()
+      ..sort((a, b) => b.compareTo(a));
+    return dated;
+  }
+
+  Future<void> downloadFile(String name, String localPath) async {
+    final bytes = await _transport.get('$root/$name');
     await io.File(localPath).safeWriteAsBytes(bytes);
   }
 }

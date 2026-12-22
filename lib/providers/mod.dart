@@ -1,0 +1,89 @@
+import 'dart:async';
+
+import 'package:fl_clash/common/mod_store.dart';
+import 'package:flutter/scheduler.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+/// Animation speed tier: 0 standard, 1 fast (default), 2 extreme, 3 off.
+final animationSpeedProvider = NotifierProvider<AnimationSpeed, int>(
+  AnimationSpeed.new,
+);
+
+class AnimationSpeed extends Notifier<int> {
+  @override
+  int build() {
+    unawaited(
+      ModStore.ensureLoaded().then((_) {
+        if (ref.mounted) {
+          state = ModStore.animationSpeed;
+          _apply();
+        }
+      }),
+    );
+    return ModStore.animationSpeed;
+  }
+
+  void _apply() {
+    timeDilation = ModStore.animationTimeDilation;
+  }
+
+  Future<void> reload() async {
+    await ModStore.ensureLoaded();
+    timeDilation = ModStore.animationTimeDilation;
+    state = ModStore.animationSpeed;
+  }
+
+  Future<void> set(int value) async {
+    await ModStore.setAnimationSpeed(value);
+    state = value;
+    _apply();
+  }
+}
+
+/// Chain dialers keyed "profileId|proxyName"; bumped on every change so
+/// cards and the config builder re-read ModStore.
+final chainDialersVersionProvider =
+    NotifierProvider<ChainDialersVersion, int>(ChainDialersVersion.new);
+
+class ChainDialersVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+/// Continuous delay-test interval edits, same bump pattern.
+final autoTestIntervalVersionProvider =
+    NotifierProvider<AutoTestIntervalVersion, int>(
+      AutoTestIntervalVersion.new,
+    );
+
+class AutoTestIntervalVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+
+class WebdavAutoDaysNotifier extends Notifier<int> {
+  @override
+  int build() {
+    unawaited(_load());
+    return ModStore.webDavAutoBackupDays;
+  }
+
+  Future<void> _load() async {
+    await ModStore.ensureLoaded();
+    state = ModStore.webDavAutoBackupDays;
+  }
+
+  Future<void> set(int value) async {
+    await ModStore.setWebDavAutoBackupDays(value);
+    state = value;
+  }
+}
+
+final webdavAutoDaysProvider = NotifierProvider<WebdavAutoDaysNotifier, int>(
+  WebdavAutoDaysNotifier.new,
+);
