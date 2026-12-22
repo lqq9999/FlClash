@@ -26,6 +26,7 @@ jobs:
       - name: Fetch CA certificates
         shell: bash
         run: |
+          mkdir -p concord/assets
           bundle=concord/assets/ca-certificates.crt
           curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
           echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
