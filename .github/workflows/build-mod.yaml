@@ -1,0 +1,86 @@
+name: build-mod
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: build-mod-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
+  NDK_VERSION: r28c
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+jobs:
+  android:
+    name: Android arm64 mod
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Fetch CA certificates
+        shell: bash
+        run: |
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            concord
+            plugins/native/rust
+          cache-directories: .dart_tool/hooks_runner
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Setup NDK
+        uses: nttld/setup-ndk@v1
+        id: ndk
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+          link-to-sdk: true
+      - name: Setup Java
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v6
+      - name: Bump build number
+        shell: bash
+        run: |
+          build=$(date -u +%Y%m%d%H)
+          sed -i -E "s/^(version: [0-9.]+)\+[0-9]+/\1+$build/" pubspec.yaml
+          grep '^version:' pubspec.yaml
+      - name: Get Flutter Dependency
+        run: |
+          flutter --version
+          flutter pub get
+      - name: Analyze
+        run: flutter analyze --no-fatal-infos --no-fatal-warnings
+      - name: Build Android arm64
+        env:
+          ANDROID_NDK_HOME: ${{ steps.ndk.outputs.ndk-path }}
+        run: dart tool/package.dart android --arch arm64 -v
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: flclash-mod-arm64
+          path: dist/*.apk
+          if-no-files-found: error
