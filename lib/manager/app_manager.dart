@@ -139,13 +139,8 @@ class AppEnvManager extends ConsumerWidget {
   const AppEnvManager({super.key, required this.child});
 
   String? _bannerMessage({required bool developerBuild}) {
-    if (developerBuild) {
-      return 'DEVELOPER';
-    }
-    if (!globalState.isPre) {
-      return null;
-    }
-    return kDebugMode ? 'DEBUG' : globalState.appEnv.toUpperCase();
+    // Mod build: no PRE/DEVELOPER corner banner.
+    return null;
   }
 
   @override

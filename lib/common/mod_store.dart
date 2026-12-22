@@ -31,7 +31,7 @@ class ModStore {
   static double get animationTimeDilation => switch (animationSpeed) {
     0 => 1.0,
     2 => 0.3,
-    3 => 0.05,
+    3 => 0.3, // not lower: timeDilation also scales scroll fling physics
     _ => 0.5,
   };
 
