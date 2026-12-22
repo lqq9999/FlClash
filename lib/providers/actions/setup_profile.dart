@@ -99,11 +99,7 @@ class SetupProfileBuilder {
         ? ''
         : await readTextFileTask(source.script!) ?? '';
     final buffer = StringBuffer()
-      ..writeln(
-        'var __modUserMain = (function () {\n$userScript\n'
-        'return (typeof main === "function") ? main : null;\n})();',
-      )
-      ..writeln('function main(config) {')
+      ..writeln('function __modWrapperMain(config) {')
       ..writeln(
         '  if (__modUserMain) { var __r = __modUserMain(config); '
         'if (__r) config = __r; }',
@@ -117,7 +113,13 @@ class SetupProfileBuilder {
         ' } }',
       )
       ..writeln('  return config;')
-      ..writeln('}');
+      ..writeln('}')
+      ..writeln(
+        'var __modUserMain = (function () {\n$userScript\n'
+        'return (typeof main === "function" && main !== __modWrapperMain)'
+        ' ? main : null;\n})();',
+      )
+      ..writeln('var main = __modWrapperMain;');
     final path = await appPath.getScriptPath('mod-dialer-$profileId');
     final file = File(path);
     await file.parent.create(recursive: true);
