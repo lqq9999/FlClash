@@ -34,6 +34,9 @@ class SetupAction extends _$SetupAction
   Future<bool> fullSetup() async {
     ref.read(proxiesActionProvider.notifier).cancelDelayTests();
     ref.read(delayDataSourceProvider.notifier).value = {};
+    // Mod: clearing above wiped seeded delays; refill from persisted cache
+    // now and again after setup, when groups/testUrls are the new profile's.
+    ref.read(proxiesActionProvider.notifier).seedDelayCacheNow();
     final setupResult = applyProfile(force: true);
     ref.read(logsProvider.notifier).value = FixedList(maxLogsLength);
     ref.read(requestsProvider.notifier).value = ConnectionLog(
@@ -45,7 +48,9 @@ class SetupAction extends _$SetupAction
     ref.read(dnsQueryCountProvider.notifier).value = 0;
     ref.read(requestCountProvider.notifier).value = 0;
     try {
-      return await setupResult;
+      final result = await setupResult;
+      ref.read(proxiesActionProvider.notifier).seedDelayCacheNow();
+      return result;
     } catch (e, s) {
       commonPrint.log('fullSetup ===> ${compactError(e)}, $s');
       return false;

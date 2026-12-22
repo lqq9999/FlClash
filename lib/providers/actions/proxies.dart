@@ -55,7 +55,9 @@ class ProxiesAction extends _$ProxiesAction {
     });
     ref.listen(currentProfileIdProvider, (_, next) {
       _seedDelayCache(next);
-      _lastContinuousAt = 0;
+      // Not 0: that made continuous testing due immediately after every
+      // subscription switch, retesting just-tested nodes.
+      _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
     });
     ref.listen(currentPageLabelProvider, (_, next) {
       if (next == PageLabel.proxies) {
@@ -272,6 +274,10 @@ class ProxiesAction extends _$ProxiesAction {
         ModStore.recordDelay(profileId, delay.name, delay.value!);
       }
     }
+  }
+
+  void seedDelayCacheNow() {
+    _seedDelayCache(ref.read(currentProfileIdProvider), force: true);
   }
 
   void _seedDelayCache(int? profileId, {bool force = false}) {
