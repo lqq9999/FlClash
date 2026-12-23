@@ -221,6 +221,7 @@ final class PatchInputs {
     this.exitTargets = const {},
     this.mitmModules = const [],
     this.tailscale = defaultTailscale,
+    this.speedTestListeners = const [],
   });
 
   final PatchClashConfig patchConfig;
@@ -236,6 +237,7 @@ final class PatchInputs {
   final Map<String, String> exitTargets;
   final List<MitmModuleSource> mitmModules;
   final Tailscale tailscale;
+  final List<Map<String, Object?>> speedTestListeners;
 }
 
 List<PatchEntry> recipePatchOf(PatchInputs data) {
@@ -261,6 +263,8 @@ List<PatchEntry> recipePatchOf(PatchInputs data) {
     ..._dnsAndNtpEntries(data),
     ..._ruleEntries(data),
     ..._meshEntries(data),
+    if (data.speedTestListeners.isNotEmpty)
+      PatchEntry.replace(['listeners'], data.speedTestListeners),
   ];
 }
 

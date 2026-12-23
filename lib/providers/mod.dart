@@ -65,6 +65,17 @@ class AutoTestIntervalVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Download speed results, same bump pattern.
+final speedVersionProvider = NotifierProvider<SpeedVersion, int>(
+  SpeedVersion.new,
+);
+
+class SpeedVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
 
 class WebdavAutoDaysNotifier extends Notifier<int> {
   @override

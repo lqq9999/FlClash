@@ -94,6 +94,68 @@ class ModStore {
     await _saveDelayCache();
   }
 
+  // --- Download speed cache: "profileId|proxyName" -> [mbps, testedAt]. ---
+  static Map<String, List<dynamic>>? _speedCache;
+
+  static Map<String, List<dynamic>> get speedCache {
+    final cached = _speedCache;
+    if (cached != null) return cached;
+    final raw = _prefs?.getString('mod_speed_cache');
+    final result = <String, List<dynamic>>{};
+    if (raw != null) {
+      try {
+        final decoded = json.decode(raw) as Map<String, dynamic>;
+        for (final entry in decoded.entries) {
+          final value = entry.value;
+          if (value is List && value.length == 2) {
+            result[entry.key] = [
+              (value[0] as num).toDouble(),
+              (value[1] as num).toInt(),
+            ];
+          }
+        }
+      } catch (_) {}
+    }
+    return _speedCache = result;
+  }
+
+  static double? speedOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    return speedCache['$profileId|$proxyName']?[0] as double?;
+  }
+
+  static Future<void> recordSpeed(
+    int? profileId,
+    String proxyName,
+    double mbps,
+  ) async {
+    if (profileId == null) return;
+    final cache = speedCache;
+    cache['$profileId|$proxyName'] = [
+      mbps,
+      DateTime.now().millisecondsSinceEpoch,
+    ];
+    if (cache.length > 3000) {
+      final keys = cache.keys.toList()
+        ..sort(
+          (a, b) => (cache[a]![1] as int).compareTo(cache[b]![1] as int),
+        );
+      for (final key in keys.take(cache.length - 3000)) {
+        cache.remove(key);
+      }
+    }
+    await ensureLoaded();
+    await _prefs?.setString('mod_speed_cache', json.encode(speedCache));
+  }
+
+  /// Temporary per-proxy listeners for a running speed test, read by the
+  /// recipe builder; empty outside a test.
+  static List<Map<String, Object?>> speedTestListeners = const [];
+
+  /// True while a speed test runs; continuous delay testing pauses so it
+  /// does not steal bandwidth from the download.
+  static bool speedTestRunning = false;
+
   // --- Continuous delay-test interval per profile, in seconds (0 = off). ---
   static Map<String, int> _intMap(String key) {
     final raw = _prefs?.getString(key);
@@ -222,5 +284,6 @@ class ModStore {
       }
     }
     _delayCache = null;
+    _speedCache = null;
   }
 }

@@ -12,6 +12,8 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'speed_test.dart';
+
 void selectGroupProxy(
   WidgetRef ref, {
   required String groupName,
@@ -100,8 +102,9 @@ class ProxyCard extends ConsumerWidget {
     globalState.safeRun(() => proxiesAction.addToLocalProxies(proxy.name));
   }
 
-  bool get _chainEligible =>
-      proxy.providerName == null &&
+  bool get _chainEligible => proxy.providerName == null && _speedEligible;
+
+  bool get _speedEligible =>
       !reservedCustomProxyNames.contains(proxy.name) &&
       GroupTypeExtension.getGroupType(proxy.type) == null &&
       proxy.type != 'Direct' &&
@@ -237,6 +240,12 @@ class ProxyCard extends ConsumerWidget {
           label: '前置代理',
           onPressed: () => _handleChain(context, ref),
         ),
+      if (_speedEligible)
+        PopupMenuItem(
+          glyph: AppGlyphs.speed,
+          label: '速度测速',
+          onPressed: () => speedTestSingle(context, ref, proxy),
+        ),
     ];
   }
 
@@ -262,7 +271,15 @@ class ProxyCard extends ConsumerWidget {
             children: [
               SizedBox(
                 height: measure.textHeight(AppTextStyle.footnote),
-                child: _ProxyDesc(proxy: proxy, style: typeStyle),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
+                  children: [
+                    Flexible(
+                      child: _ProxyDesc(proxy: proxy, style: typeStyle),
+                    ),
+                    _SpeedText(proxy: proxy),
+                  ],
+                ),
               ),
               const SizedBox(height: 6),
               delayText,
@@ -295,6 +312,7 @@ class ProxyCard extends ConsumerWidget {
                     },
                   ),
                 ),
+                _SpeedText(proxy: proxy),
                 delayText,
               ],
             ),
@@ -387,6 +405,34 @@ class _ProxyDesc extends ConsumerWidget {
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: style,
+    );
+  }
+}
+
+class _SpeedText extends ConsumerWidget {
+  const _SpeedText({required this.proxy});
+
+  final Proxy proxy;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    ref.watch(speedVersionProvider);
+    final speed = ModStore.speedOf(
+      ref.watch(currentProfileIdProvider),
+      proxy.name,
+    );
+    if (speed == null) {
+      return const SizedBox.shrink();
+    }
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 8),
+      child: Text(
+        speed > 0 ? '${speed.toStringAsFixed(1)}MB/s' : '—',
+        maxLines: 1,
+        style: AppTextStyle.footnote
+            .of(context)
+            .copyWith(color: context.colorScheme.onSurfaceVariant),
+      ),
     );
   }
 }

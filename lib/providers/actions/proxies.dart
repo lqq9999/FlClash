@@ -692,6 +692,7 @@ class ProxiesAction extends _$ProxiesAction {
       ref.read(currentProfileIdProvider),
     );
     if (interval <= 0 ||
+        ModStore.speedTestRunning ||
         ref.read(currentPageLabelProvider) != PageLabel.proxies ||
         !ref.read(appVisibleProvider) ||
         ref.read(coreStatusProvider) != CoreStatus.connected) {

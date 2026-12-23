@@ -82,6 +82,7 @@ class SetupProfileBuilder {
           tailscale: await inputs.tailscale.withDefaultHostname(
             () => _ref.read(tailnetDefaultHostnameProvider.future),
           ),
+          speedTestListeners: ModStore.speedTestListeners,
         ),
       ),
       hostEffects: !_ref.read(isDeveloperBuildProvider),

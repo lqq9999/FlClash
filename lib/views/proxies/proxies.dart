@@ -9,6 +9,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'speed_test.dart';
 import 'tab.dart';
 
 class ProxiesView extends ConsumerStatefulWidget {
@@ -124,10 +125,15 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         },
       ),
       PopupMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '速度测速（当前组）',
+        section: const PopupMenuSection(),
+        onPressed: () => speedTestCurrentGroup(context, ref),
+      ),
+      PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
         checked: style.hideTimeoutProxies,
-        section: const PopupMenuSection(),
         onPressed: () => _updateStyle(
           (state) =>
               state.copyWith(hideTimeoutProxies: !state.hideTimeoutProxies),
