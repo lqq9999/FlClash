@@ -738,10 +738,7 @@ class ProxiesAction extends _$ProxiesAction {
     );
     final groupNames = {for (final g in groups) g.name};
     for (final group in groups) {
-      if (group.type != GroupType.Selector ||
-          group.name.contains('回家')) {
-        continue;
-      }
+      if (group.type != GroupType.Selector) continue;
       final selected = group.getCurrentSelectedName(
         selectedMap[group.name] ?? '',
       );

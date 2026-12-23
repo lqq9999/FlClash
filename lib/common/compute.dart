@@ -122,10 +122,6 @@ List<Group> computeHideTimeout({
   List<Group>? updated;
   for (var g = 0; g < groups.length; g++) {
     final group = groups[g];
-    if (group.name.contains('回家')) {
-      updated?.add(group);
-      continue;
-    }
     final delays = delayMap[group.testUrl.takeFirstValid([defaultTestUrl])];
     if (delays == null || delays.isEmpty) {
       updated?.add(group);
