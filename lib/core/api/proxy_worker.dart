@@ -24,6 +24,12 @@ class ProxyWorker {
   final Map<int, Completer<List<Group>?>> _pending = {};
   final Map<String, Group> _published = {};
 
+  Map<String, String?> _fixedByName = const {};
+
+  /// Kernel fixed (pinned) proxy per group from the latest build, kept
+  /// beside [Group] so the freezed model needs no codegen for it.
+  String? fixedOf(String groupName) => _fixedByName[groupName];
+
   void Function(Object error)? onFailed;
 
   /// Called after a build the worker answered with groups.
@@ -71,6 +77,7 @@ class ProxyWorker {
     _closed = true;
     _queued.clear();
     _published.clear();
+    _fixedByName = const {};
     for (final completer in _pending.values) {
       completer.complete(null);
     }
@@ -124,6 +131,7 @@ class ProxyWorker {
     _needsReset = true;
     _queued.clear();
     _published.clear();
+    _fixedByName = const {};
     _sendPort = null;
     _receivePort?.close();
     _receivePort = null;
@@ -188,8 +196,10 @@ class ProxyWorker {
     final order = response.order;
     if (order == null) {
       _published.clear();
+      _fixedByName = const {};
       return null;
     }
+    _fixedByName = response.fixedByName;
     final updatedByName = {
       for (final group in response.updated) group.name: group,
     };
@@ -245,6 +255,7 @@ typedef _BuildResponse = ({
   List<String>? order,
   List<Group> updated,
   List<_GroupMetaPatch> metaPatches,
+  Map<String, String?> fixedByName,
 });
 
 typedef _BuildError = ({int id, Object error, StackTrace stackTrace});
@@ -380,6 +391,7 @@ final class _ProxyWorkerState {
         order: null,
         updated: const <Group>[],
         metaPatches: const <_GroupMetaPatch>[],
+        fixedByName: const <String, String?>{},
       );
     }
 
@@ -437,6 +449,9 @@ final class _ProxyWorkerState {
       order: orderedNames,
       updated: updated,
       metaPatches: metaPatches,
+      fixedByName: {
+        for (final name in orderedNames) name: _book.groupOf(name)?.fixed,
+      },
     );
   }
 

@@ -44,6 +44,7 @@ export 'proxy_index.dart';
 export 'recipe.dart';
 export 'request.dart';
 export 'search.dart';
+export 'smart_select.dart';
 export 'snowflake.dart';
 export 'speed_test.dart';
 export 'string.dart';

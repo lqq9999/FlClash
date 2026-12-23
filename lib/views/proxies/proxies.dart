@@ -142,6 +142,19 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         },
       ),
       PopupMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '综合选择（延迟+速度）',
+        checked: ModStore.smartSelect,
+        onPressed: () {
+          final action = ref.read(proxiesActionProvider.notifier);
+          final version = ref.read(smartSelectVersionProvider.notifier);
+          action
+              .setSmartSelect(!ModStore.smartSelect)
+              .then((_) => version.bump());
+          version.bump();
+        },
+      ),
+      PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
         checked: style.hideTimeoutProxies,
@@ -193,6 +206,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ref.watch(autoTestIntervalVersionProvider);
     ref.watch(speedTestSourceVersionProvider);
     ref.watch(speedTestRunningVersionProvider);
+    ref.watch(smartSelectVersionProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final isInit = ref.watch(initProvider);
     final isUnlisted =

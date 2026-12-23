@@ -124,6 +124,62 @@ class ModStore {
     return speedCache['$profileId|$proxyName']?[0] as double?;
   }
 
+  /// Speed entry with its test time, for freshness checks.
+  static (double, int)? speedEntryOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    final entry = speedCache['$profileId|$proxyName'];
+    if (entry == null) return null;
+    return (entry[0] as double, entry[1] as int);
+  }
+
+  // --- Smart selection (delay + speed), off unless the user enables it. ---
+  static bool? _smartSelect;
+
+  static bool get smartSelect =>
+      _smartSelect ?? _prefs?.getBool('mod_smart_select') ?? false;
+
+  static Future<void> setSmartSelect(bool value) async {
+    _smartSelect = value;
+    await ensureLoaded();
+    await _prefs?.setBool('mod_smart_select', value);
+  }
+
+  /// Groups smart selection pinned itself: "profileId|group" -> proxy name.
+  /// A kernel fixed value that differs from this record is a manual pin.
+  static Map<String, String> get smartPins {
+    final raw = _prefs?.getString('mod_smart_pin');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: entry.value.toString(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static String? smartPinOf(int? profileId, String groupName) {
+    if (profileId == null) return null;
+    return smartPins['$profileId|$groupName'];
+  }
+
+  static Future<void> setSmartPin(
+    int profileId,
+    String groupName,
+    String? proxyName,
+  ) async {
+    final map = smartPins;
+    if (proxyName == null || proxyName.isEmpty) {
+      map.remove('$profileId|$groupName');
+    } else {
+      map['$profileId|$groupName'] = proxyName;
+    }
+    await ensureLoaded();
+    await _prefs?.setString('mod_smart_pin', json.encode(map));
+  }
+
   static Future<void> recordSpeed(
     int? profileId,
     String proxyName,
@@ -294,5 +350,6 @@ class ModStore {
     }
     _delayCache = null;
     _speedCache = null;
+    _smartSelect = null;
   }
 }

@@ -168,9 +168,9 @@ Future<void> speedTestCurrentGroup(BuildContext context, WidgetRef ref) async {
       text:
           '逐个测「${group.name}」里 ${reachable.length} 个延迟通的节点'
           '${skipped > 0 ? '（跳过 $skipped 个没通/没测的）' : ''}。\n'
-          '测速地址：${source.name}，每个节点最多下载约 '
-          '${source.megabytes} MB、最多 10 秒，'
-          '预计最大流量约 ${reachable.length * source.megabytes} MB。\n'
+          '测速地址：${source.name}，每个节点最多下载 '
+          '${source.cappedMegabytes} MB、最多 10 秒，哪个先到算哪个，'
+          '预计最大流量约 ${reachable.length * source.cappedMegabytes} MB。\n'
           '测速中可以随时停止。',
     ),
     confirmText: '开始测速',
@@ -228,6 +228,14 @@ Future<void> _runSpeedTests(
   var done = 0;
   var failed = 0;
   var index = 0;
+  final failureReasons = <String, int>{};
+  String? lastFailure;
+  void noteFailure(String name, String reason) {
+    failed++;
+    failureReasons[reason] = (failureReasons[reason] ?? 0) + 1;
+    lastFailure = '「$name」测速失败：$reason';
+  }
+
   // Provider nodes go in their own round: if the core rejects listeners
   // referencing them, only that round fails, config nodes keep results.
   final rounds = [
@@ -273,7 +281,7 @@ Future<void> _runSpeedTests(
         if (abortReason != null) continue;
         if (!applied) {
           for (final proxy in round) {
-            failed++;
+            noteFailure(proxy.name, '测速端口注入失败');
             index++;
             await ModStore.recordSpeed(profileId, proxy.name, 0);
           }
@@ -292,7 +300,7 @@ Future<void> _runSpeedTests(
           if (abortReason != null) break;
           index++;
           progress.value = '第 $index/${proxies.length} 个：${proxy.name}';
-          final mbps = await downloadSpeedMbps(
+          final result = await downloadSpeedMbps(
             ports[proxy.name]!,
             url: session.source.url,
             isCancelled: () =>
@@ -307,15 +315,15 @@ Future<void> _runSpeedTests(
           );
           abortReason ??= environmentAbort();
           if (abortReason != null || session.cancelled) break;
-          if (mbps == null) {
-            failed++;
+          if (result.mbps == null) {
+            noteFailure(proxy.name, result.failure ?? '未知原因');
             await ModStore.recordSpeed(profileId, proxy.name, 0);
           } else {
             done++;
             await ModStore.recordSpeed(
               profileId,
               proxy.name,
-              double.parse(mbps.toStringAsFixed(1)),
+              double.parse(result.mbps!.toStringAsFixed(1)),
             );
           }
           ref.read(speedVersionProvider.notifier).bump();
@@ -347,12 +355,23 @@ Future<void> _runSpeedTests(
       }),
     );
   }
+  unawaited(ref.read(proxiesActionProvider.notifier).applySmartSelection());
+  final reasonSummary = failureReasons.isEmpty
+      ? ''
+      : '，失败原因：${(failureReasons.entries.toList()
+              ..sort((a, b) => b.value.compareTo(a.value)))
+            .map((e) => e.value > 1 ? '${e.key}×${e.value}' : e.key)
+            .join('、')}';
   dialogs.showBanner(
-    abortReason != null
+    proxies.length == 1 && failed == 1 && lastFailure != null
+        ? lastFailure!
+        : abortReason != null
         ? '$abortReason，速度测速已停止：完成 $done 个，失败 $failed 个'
+              '$reasonSummary'
         : session.cancelled
-        ? '速度测速已停止：完成 $done 个，失败 $failed 个'
-        : '速度测速完成：$done 个有结果，失败 $failed 个'
+        ? '速度测速已停止：完成 $done 个，失败 $failed 个$reasonSummary'
+        : '速度测速完成：$done 个有结果，失败 $failed 个$reasonSummary'
               '${skipped > 0 ? '，跳过 $skipped 个' : ''}',
+    level: failed > 0 && done == 0 ? BannerLevel.error : BannerLevel.info,
   );
 }

@@ -43,6 +43,11 @@ class ProxiesAction extends _$ProxiesAction {
   int _lastContinuousAt = 0;
   final Set<String> _autoTestingGroups = {};
   int? _seededProfileId;
+  bool _smartApplying = false;
+  final Map<String, int> _smartCooldown = {};
+
+  /// Pins whose kernel fixed report has not landed yet, by profile|group.
+  final Map<String, (String, int)> _smartPendingPin = {};
 
   @override
   void build() {
@@ -455,6 +460,7 @@ class ProxiesAction extends _$ProxiesAction {
       (proxies: [proxy], testUrl: testUrl),
     ], queued: false);
     await _autoSwitchInvalidSelected();
+    await applySmartSelection();
   }
 
   Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
@@ -462,6 +468,7 @@ class ProxiesAction extends _$ProxiesAction {
     _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
+    await applySmartSelection();
   }
 
   Future<void> delayTestGroups(List<Group> groups) async {
@@ -471,6 +478,7 @@ class ProxiesAction extends _$ProxiesAction {
     _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
+    await applySmartSelection();
   }
 
   Future<void> delayTestPageGroup(
@@ -719,7 +727,10 @@ class ProxiesAction extends _$ProxiesAction {
     if (leaves.isEmpty) return;
     unawaited(
       _runDelayTests([(proxies: leaves, testUrl: group.testUrl)]).then(
-        (_) => _autoSwitchInvalidSelected(),
+        (_) async {
+          await _autoSwitchInvalidSelected();
+          await applySmartSelection();
+        },
       ),
     );
   }
@@ -775,10 +786,175 @@ class ProxiesAction extends _$ProxiesAction {
           }
         }
       }
-      final target = bestName ?? bestGroupName;
+      var target = bestName ?? bestGroupName;
+      if (ModStore.smartSelect && bestName != null) {
+        final pick = smartPick(_smartCandidates(group, delays, groupNames));
+        if (pick != null) target = pick.name;
+      }
       if (target != null) {
         await changeProxy(groupName: group.name, proxyName: target);
       }
+    }
+  }
+
+  double? _knownSpeed(String proxyName, int nowMillis) {
+    final entry = ModStore.speedEntryOf(
+      ref.read(currentProfileIdProvider),
+      proxyName,
+    );
+    if (entry == null || entry.$1 <= 0) return null;
+    if (nowMillis - entry.$2 > const Duration(days: 7).inMilliseconds) {
+      return null;
+    }
+    return entry.$1;
+  }
+
+  List<SmartCandidate> _smartCandidates(
+    Group group,
+    Map<String, int?> delays,
+    Set<String> groupNames,
+  ) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    return [
+      for (final proxy in group.all)
+        if (isRealProxy(proxy, groupNames))
+          SmartCandidate(
+            name: proxy.name,
+            delay: delays[proxy.name] ?? 0,
+            speed: _knownSpeed(proxy.name, now),
+          ),
+    ];
+  }
+
+  Future<void> setSmartSelect(bool value) async {
+    await ModStore.setSmartSelect(value);
+    if (value) {
+      await applySmartSelection();
+    } else {
+      await _releaseSmartPins();
+    }
+  }
+
+  /// Unpins only groups smart selection pinned itself; manual pins stay.
+  Future<void> _releaseSmartPins() async {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    final prefix = '$profileId|';
+    final recorded = [
+      for (final entry in ModStore.smartPins.entries)
+        if (entry.key.startsWith(prefix)) entry,
+    ];
+    if (recorded.isEmpty) return;
+    final groups = ref.read(groupsProvider);
+    final worker = ref.read(proxyWorkerProvider);
+    for (final entry in recorded) {
+      final groupName = entry.key.substring(prefix.length);
+      final group = groups.getGroup(groupName);
+      if (group == null || group.type != GroupType.URLTest) {
+        await ModStore.setSmartPin(profileId, groupName, null);
+        continue;
+      }
+      if (worker.fixedOf(groupName) != entry.value) {
+        await ModStore.setSmartPin(profileId, groupName, null);
+        continue;
+      }
+      await changeProxy(groupName: groupName, proxyName: '');
+      await updateGroups();
+      if (worker.fixedOf(groupName) != entry.value) {
+        await ModStore.setSmartPin(profileId, groupName, null);
+      }
+    }
+  }
+
+  /// Pins the combined delay+speed winner in each url-test group. The
+  /// kernel keeps a live pin and falls back to fastest delay when it dies,
+  /// so this only re-pins on fresh data and a clear win.
+  Future<void> applySmartSelection() async {
+    if (!ModStore.smartSelect) {
+      await _releaseSmartPins();
+      return;
+    }
+    if (_smartApplying ||
+        ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return;
+    }
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return;
+    _smartApplying = true;
+    try {
+      final groups = ref.read(groupsProvider);
+      final delayMap = ref.read(delayDataSourceProvider);
+      final defaultTestUrl = ref.read(
+        patchClashConfigProvider.select((state) => state.testUrl),
+      );
+      final groupNames = {for (final g in groups) g.name};
+      final worker = ref.read(proxyWorkerProvider);
+      final window = _freshWindowMillis();
+      final now = DateTime.now().millisecondsSinceEpoch;
+      for (final group in groups) {
+        if (group.type != GroupType.URLTest) continue;
+        final testUrl = group.testUrl.takeFirstValid([defaultTestUrl]);
+        final delays = delayMap[testUrl] ?? const <String, int?>{};
+        final pick = smartPick(_smartCandidates(group, delays, groupNames));
+        if (pick == null || pick.allUnknown) continue;
+        final fixed = worker.fixedOf(group.name);
+        var recorded = ModStore.smartPinOf(profileId, group.name);
+        final pending = _smartPendingPin['$profileId|${group.name}'];
+        if (pending != null) {
+          if (fixed == pending.$1) {
+            recorded = pending.$1;
+            await ModStore.setSmartPin(profileId, group.name, pending.$1);
+            _smartPendingPin.remove('$profileId|${group.name}');
+          } else if (now - pending.$2 >
+              const Duration(seconds: 30).inMilliseconds) {
+            _smartPendingPin.remove('$profileId|${group.name}');
+          }
+        }
+        if (fixed != null &&
+            fixed.isNotEmpty &&
+            fixed != recorded &&
+            fixed != pick.name) {
+          continue;
+        }
+        final current = group.realNow;
+        if (current == pick.name) {
+          if (recorded != pick.name) {
+            await ModStore.setSmartPin(profileId, group.name, pick.name);
+          }
+          continue;
+        }
+        if (groupNames.contains(current)) continue;
+        if (!_isFresh(pick.name, window)) continue;
+        final currentDelay = delays[current];
+        final rescue = currentDelay == null || currentDelay <= 0;
+        if (!rescue) {
+          if (!_isFresh(current, window)) continue;
+          final currentSpeed = _knownSpeed(current, now) ?? pick.medianSpeed;
+          final clearlyBetter =
+              (pick.estimatedSpeed >= currentSpeed * 1.5 &&
+                  pick.delay <= currentDelay + 100) ||
+              (pick.delay <= currentDelay * 0.6 &&
+                  pick.estimatedSpeed >= currentSpeed * 0.8);
+          if (!clearlyBetter) continue;
+          final last = _smartCooldown['$profileId|${group.name}'] ?? 0;
+          if (now - last < const Duration(minutes: 10).inMilliseconds) {
+            continue;
+          }
+        }
+        _smartPendingPin['$profileId|${group.name}'] = (pick.name, now);
+        await changeProxy(groupName: group.name, proxyName: pick.name);
+        await updateGroups();
+        if (worker.fixedOf(group.name) == pick.name) {
+          await ModStore.setSmartPin(profileId, group.name, pick.name);
+          _smartPendingPin.remove('$profileId|${group.name}');
+          _smartCooldown['$profileId|${group.name}'] = now;
+        }
+      }
+    } finally {
+      _smartApplying = false;
     }
   }
 }
