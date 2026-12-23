@@ -188,7 +188,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       onPressed: () => _proxiesTabKey.currentState?.scrollToGroupSelected(),
       tooltip: context.appLocalizations.scrollToSelected,
     );
-    final delay = _isTab && (picker || !mobile) ? _delayAction() : null;
+    final floating = _isTab && !picker && (mobile || system.isAndroid);
+    final delay = _isTab && !floating ? _delayAction() : null;
     return Scaffold(
       isLoading: isLoading || !isInit,
       resizeToAvoidBottomInset: false,
@@ -206,8 +207,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
               ProxiesType.list => const ProxiesListView(),
             },
           ),
-          // The phone bar has no room for the bolt, so it floats here.
-          if (_isTab && !picker && mobile && !isUnlisted)
+          // On Android the bolt floats here at any width, foldables too.
+          if (floating && !isUnlisted)
             PositionedDirectional(
               end: 16,
               bottom: 16 + context.bottomInset,

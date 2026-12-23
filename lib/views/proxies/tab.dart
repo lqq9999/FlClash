@@ -284,9 +284,10 @@ class ProxyGroupView extends ConsumerWidget {
           key: _getPageStorageKey(ref),
           controller: controller,
           scrollCacheExtent: cacheExtent,
-          // Extra room on a phone clears the floating delay test button.
+          // Extra room clears the floating delay test button.
           padding: context.listInsets.page(
-            bottom: 16 + context.bottomInset + (mobile ? 72 : 0),
+            bottom:
+                16 + context.bottomInset + (mobile || system.isAndroid ? 72 : 0),
           ),
           sliver: SliverGrid.builder(
             gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
