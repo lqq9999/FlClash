@@ -197,11 +197,57 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       menuItems: picker ? const [] : _buildMenuItems(context, style),
       title: context.appLocalizations.proxies,
       searchState: AppBarSearchState(onSearch: _onSearch),
-      body: switch (style.type) {
-        _ when isUnlisted => const SizedBox.shrink(),
-        ProxiesType.tab => _tabView,
-        ProxiesType.list => const ProxiesListView(),
-      },
+      body: Stack(
+        children: [
+          Positioned.fill(
+            child: switch (style.type) {
+              _ when isUnlisted => const SizedBox.shrink(),
+              ProxiesType.tab => _tabView,
+              ProxiesType.list => const ProxiesListView(),
+            },
+          ),
+          // The phone bar has no room for the bolt, so it floats here.
+          if (_isTab && !picker && mobile && !isUnlisted)
+            PositionedDirectional(
+              end: 16,
+              bottom: 16 + context.bottomInset,
+              child: _DelayTestButton(
+                onPressed: () =>
+                    _proxiesTabKey.currentState?.delayTestCurrentGroup(),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+class _DelayTestButton extends ConsumerWidget {
+  const _DelayTestButton({required this.onPressed});
+
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final colorScheme = context.colorScheme;
+    final glass = TonalButtonTheme.glassOf(context);
+    final isDelayTesting = ref.watch(currentGroupDelayTestingProvider);
+    return ElasticPress(
+      enabled: !isDelayTesting,
+      child: IconButton(
+        tooltip: context.appLocalizations.delayTest,
+        style: ButtonStyle.from(
+          fixedSize: const Size.square(56),
+          iconSize: 24,
+          backgroundColor: glass ? null : colorScheme.primary,
+          foregroundColor: colorScheme.onPrimary,
+          ringStandsOff: !glass,
+        ),
+        onPressed: isDelayTesting ? null : onPressed,
+        icon: isDelayTesting
+            ? const ActivityIndicator(size: 24)
+            : const GlyphIcon(AppGlyphs.bolt),
+      ),
     );
   }
 }
