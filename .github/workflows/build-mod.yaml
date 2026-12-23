@@ -2,6 +2,7 @@ name: build-mod
 on:
   push:
     branches: [main]
+    paths-ignore: ['.github/workflows/**']
   workflow_dispatch:
 concurrency:
   group: build-mod-${{ github.ref }}
