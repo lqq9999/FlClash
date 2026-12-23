@@ -148,6 +148,15 @@ class ModStore {
     await _prefs?.setString('mod_speed_cache', json.encode(speedCache));
   }
 
+  // --- Speed test source id; defaults to CacheFly, not Cloudflare. ---
+  static String get speedTestSourceId =>
+      _prefs?.getString('mod_speed_test_source') ?? 'cachefly50';
+
+  static Future<void> setSpeedTestSourceId(String id) async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_speed_test_source', id);
+  }
+
   /// Temporary per-proxy listeners for a running speed test, read by the
   /// recipe builder; empty outside a test.
   static List<Map<String, Object?>> speedTestListeners = const [];

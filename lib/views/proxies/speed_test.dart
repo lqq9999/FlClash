@@ -9,7 +9,102 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
-bool _speedTesting = false;
+/// One running speed test. The dialog is only a view on it: swiping it
+/// away leaves the test running, and the proxies menu can reopen it.
+class _SpeedSession {
+  _SpeedSession(this.source);
+
+  final SpeedTestSource source;
+  final progress = ValueNotifier<String>('准备中…');
+  final stopping = ValueNotifier<bool>(false);
+  final dialogShown = Completer<void>();
+  var cancelled = false;
+  var finished = false;
+  var dialogOpen = false;
+  var reopenRequested = false;
+  Future<void>? dialogFuture;
+  void Function()? closeDialog;
+
+  void requestStop() {
+    if (finished) return;
+    cancelled = true;
+    stopping.value = true;
+    progress.value = '正在停止…';
+  }
+}
+
+_SpeedSession? _activeSession;
+
+bool get speedTestRunning => _activeSession != null;
+
+Future<void> _showProgressDialog(_SpeedSession session) async {
+  if (session.finished) return;
+  if (session.dialogOpen) {
+    session.reopenRequested = true;
+    await session.dialogFuture;
+    if (!session.finished) await _showProgressDialog(session);
+    return;
+  }
+  session.dialogOpen = true;
+  session.reopenRequested = false;
+  final future = _openProgressDialog(session);
+  session.dialogFuture = future;
+  await future;
+}
+
+Future<void> _openProgressDialog(_SpeedSession session) async {
+  var popped = false;
+  BuildContext? dialogContext;
+  void close() {
+    if (popped) return;
+    final dialog = dialogContext;
+    if (dialog == null || !dialog.mounted) return;
+    popped = true;
+    Navigator.of(dialog).pop();
+  }
+
+  session.closeDialog = close;
+  try {
+    await dialogs.showCommonDialog<void>(
+      dismissible: false,
+      child: Builder(
+        builder: (context) {
+          dialogContext = context;
+          if (!session.dialogShown.isCompleted) {
+            session.dialogShown.complete();
+          }
+          if (session.finished) {
+            WidgetsBinding.instance.addPostFrameCallback((_) => close());
+          }
+          return AlertDialog(
+            title: '速度测速',
+            actions: [
+              ValueListenableBuilder<bool>(
+                valueListenable: session.stopping,
+                builder: (context, isStopping, _) => TextButton(
+                  onPressed: isStopping ? null : session.requestStop,
+                  child: Text(isStopping ? '正在停止…' : '停止'),
+                ),
+              ),
+            ],
+            child: ValueListenableBuilder<String>(
+              valueListenable: session.progress,
+              builder: (context, text, _) => Text(text),
+            ),
+          );
+        },
+      ),
+    );
+  } finally {
+    session.dialogOpen = false;
+    if (session.closeDialog == close) session.closeDialog = null;
+  }
+  if (!session.finished && !session.reopenRequested) {
+    dialogs.showBanner(
+      '速度测速在后台继续，点代理页菜单「速度测速中…」可查看或停止',
+    );
+  }
+}
 
 bool _coreReady(WidgetRef ref) {
   if (ref.read(coreStatusProvider) == CoreStatus.connected) return true;
@@ -39,7 +134,12 @@ List<Proxy> _leafProxies(Group group, List<Group> groups) {
 }
 
 Future<void> speedTestCurrentGroup(BuildContext context, WidgetRef ref) async {
-  if (_speedTesting || !_coreReady(ref)) return;
+  final active = _activeSession;
+  if (active != null) {
+    await _showProgressDialog(active);
+    return;
+  }
+  if (!_coreReady(ref)) return;
   final groups = ref.read(groupsProvider);
   final groupName = ref.read(
     proxiesTabControllerStateProvider.select((state) => state.currentGroupName),
@@ -61,20 +161,22 @@ Future<void> speedTestCurrentGroup(BuildContext context, WidgetRef ref) async {
     return;
   }
   final skipped = leaves.length - reachable.length;
+  final source = speedTestSourceById(ModStore.speedTestSourceId);
   final confirmed = await dialogs.showMessage(
     title: '速度测速',
     message: TextSpan(
       text:
           '逐个测「${group.name}」里 ${reachable.length} 个延迟通的节点'
           '${skipped > 0 ? '（跳过 $skipped 个没通/没测的）' : ''}。\n'
-          '每个节点最多下载约 $speedTestMaxMegabytes MB、最多 10 秒，'
-          '预计最大流量约 ${reachable.length * speedTestMaxMegabytes} MB。\n'
+          '测速地址：${source.name}，每个节点最多下载约 '
+          '${source.megabytes} MB、最多 10 秒，'
+          '预计最大流量约 ${reachable.length * source.megabytes} MB。\n'
           '测速中可以随时停止。',
     ),
     confirmText: '开始测速',
   );
   if (confirmed != true || !context.mounted) return;
-  await _runSpeedTests(ref, reachable, skipped: skipped);
+  await _runSpeedTests(ref, reachable, skipped: skipped, source: source);
 }
 
 Future<void> speedTestSingle(
@@ -82,62 +184,47 @@ Future<void> speedTestSingle(
   WidgetRef ref,
   Proxy proxy,
 ) async {
-  if (_speedTesting || !_coreReady(ref)) return;
-  await _runSpeedTests(ref, [proxy], skipped: 0);
+  final active = _activeSession;
+  if (active != null) {
+    await _showProgressDialog(active);
+    return;
+  }
+  if (!_coreReady(ref)) return;
+  await _runSpeedTests(
+    ref,
+    [proxy],
+    skipped: 0,
+    source: speedTestSourceById(ModStore.speedTestSourceId),
+  );
 }
 
 Future<void> _runSpeedTests(
   WidgetRef ref,
   List<Proxy> proxies, {
   required int skipped,
+  required SpeedTestSource source,
 }) async {
-  _speedTesting = true;
+  final active = _activeSession;
+  if (active != null) {
+    await _showProgressDialog(active);
+    return;
+  }
+  final session = _SpeedSession(source);
+  _activeSession = session;
   ModStore.speedTestRunning = true;
-  var cancelled = false;
-  var finished = false;
-  var dialogPopped = false;
-  final progress = ValueNotifier<String>('准备中…');
-  BuildContext? dialogContext;
-  void closeDialog() {
-    if (dialogPopped) return;
-    final dialog = dialogContext;
-    if (dialog == null || !dialog.mounted) return;
-    dialogPopped = true;
-    Navigator.of(dialog).pop();
+  ref.read(speedTestRunningVersionProvider.notifier).bump();
+  final progress = session.progress;
+  unawaited(_showProgressDialog(session));
+  final profileId = ref.read(currentProfileIdProvider);
+  String? abortReason;
+  String? environmentAbort() {
+    if (ref.read(currentProfileIdProvider) != profileId) return '订阅已切换';
+    if (ref.read(coreStatusProvider) != CoreStatus.connected) {
+      return 'VPN 已关闭';
+    }
+    return null;
   }
 
-  final dialogShown = Completer<void>();
-  final dialogFuture = dialogs.showCommonDialog<void>(
-    dismissible: false,
-    child: Builder(
-      builder: (context) {
-        dialogContext = context;
-        if (!dialogShown.isCompleted) dialogShown.complete();
-        if (finished) {
-          WidgetsBinding.instance.addPostFrameCallback((_) => closeDialog());
-        }
-        return AlertDialog(
-          title: '速度测速',
-          actions: [
-            TextButton(
-              onPressed: () => cancelled = true,
-              child: const Text('停止'),
-            ),
-          ],
-          child: ValueListenableBuilder<String>(
-            valueListenable: progress,
-            builder: (context, text, _) => Text(text),
-          ),
-        );
-      },
-    ),
-  );
-  unawaited(
-    dialogFuture.whenComplete(
-      () => Future<void>.delayed(const Duration(seconds: 1), progress.dispose),
-    ),
-  );
-  final profileId = ref.read(currentProfileIdProvider);
   var done = 0;
   var failed = 0;
   var index = 0;
@@ -148,12 +235,15 @@ Future<void> _runSpeedTests(
     [for (final proxy in proxies) if (proxy.providerName != null) proxy],
   ];
   try {
-    await dialogShown.future.timeout(
+    await session.dialogShown.future.timeout(
       const Duration(seconds: 3),
       onTimeout: () {},
     );
     for (final round in rounds) {
-      if (round.isEmpty || cancelled) continue;
+      if (round.isEmpty || session.cancelled) continue;
+      abortReason ??= environmentAbort();
+      if (abortReason != null) break;
+      var injected = false;
       try {
         final ports = <String, int>{};
         final usedPorts = <int>{};
@@ -172,9 +262,15 @@ Future<void> _runSpeedTests(
               'proxy': proxy.name,
             },
         ];
+        if (session.cancelled) continue;
+        progress.value = '正在准备测速端口…';
+        injected = true;
         final applied = await ref
             .read(setupActionProvider.notifier)
             .applyProfile(silence: true, force: true);
+        if (session.cancelled) continue;
+        abortReason ??= environmentAbort();
+        if (abortReason != null) continue;
         if (!applied) {
           for (final proxy in round) {
             failed++;
@@ -191,19 +287,26 @@ Future<void> _runSpeedTests(
           continue;
         }
         for (final proxy in round) {
-          if (cancelled) break;
+          if (session.cancelled) break;
+          abortReason ??= environmentAbort();
+          if (abortReason != null) break;
           index++;
           progress.value = '第 $index/${proxies.length} 个：${proxy.name}';
           final mbps = await downloadSpeedMbps(
             ports[proxy.name]!,
-            isCancelled: () => cancelled,
+            url: session.source.url,
+            isCancelled: () =>
+                session.cancelled ||
+                ref.read(currentProfileIdProvider) != profileId,
             onSample: (speed) {
+              if (session.cancelled) return;
               progress.value =
                   '第 $index/${proxies.length} 个：${proxy.name}\n'
                   '当前 ${speed.toStringAsFixed(1)} MB/s';
             },
           );
-          if (cancelled) break;
+          abortReason ??= environmentAbort();
+          if (abortReason != null || session.cancelled) break;
           if (mbps == null) {
             failed++;
             await ModStore.recordSpeed(profileId, proxy.name, 0);
@@ -219,23 +322,35 @@ Future<void> _runSpeedTests(
         }
       } finally {
         ModStore.speedTestListeners = const [];
-        try {
-          await ref
-              .read(setupActionProvider.notifier)
-              .applyProfile(silence: true, force: true);
-        } catch (_) {}
+        if (injected) {
+          if (session.cancelled) progress.value = '正在停止，恢复配置…';
+          try {
+            await ref
+                .read(setupActionProvider.notifier)
+                .applyProfile(silence: true, force: true);
+          } catch (_) {}
+        }
       }
     }
   } catch (error) {
     dialogs.showBanner('速度测速出错：$error', level: BannerLevel.error);
   } finally {
-    finished = true;
-    _speedTesting = false;
+    session.finished = true;
+    _activeSession = null;
     ModStore.speedTestRunning = false;
-    closeDialog();
+    ref.read(speedTestRunningVersionProvider.notifier).bump();
+    session.closeDialog?.call();
+    unawaited(
+      Future<void>.delayed(const Duration(seconds: 1), () {
+        session.progress.dispose();
+        session.stopping.dispose();
+      }),
+    );
   }
   dialogs.showBanner(
-    cancelled
+    abortReason != null
+        ? '$abortReason，速度测速已停止：完成 $done 个，失败 $failed 个'
+        : session.cancelled
         ? '速度测速已停止：完成 $done 个，失败 $failed 个'
         : '速度测速完成：$done 个有结果，失败 $failed 个'
               '${skipped > 0 ? '，跳过 $skipped 个' : ''}',

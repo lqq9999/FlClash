@@ -77,6 +77,33 @@ class SpeedVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Speed test source edits, same bump pattern.
+final speedTestSourceVersionProvider =
+    NotifierProvider<SpeedTestSourceVersion, int>(
+      SpeedTestSourceVersion.new,
+    );
+
+class SpeedTestSourceVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
+/// Speed test start/finish, same bump pattern; the proxies menu label
+/// reads the running state from the speed test session itself.
+final speedTestRunningVersionProvider =
+    NotifierProvider<SpeedTestRunningVersion, int>(
+      SpeedTestRunningVersion.new,
+    );
+
+class SpeedTestRunningVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 class WebdavAutoDaysNotifier extends Notifier<int> {
   @override
   int build() {

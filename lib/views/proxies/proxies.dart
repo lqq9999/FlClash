@@ -126,9 +126,20 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,
-        label: '速度测速（当前组）',
+        label: speedTestRunning ? '速度测速中…' : '速度测速（当前组）',
         section: const PopupMenuSection(),
         onPressed: () => speedTestCurrentGroup(context, ref),
+      ),
+      _optionsMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '速度测速地址',
+        options: [for (final source in speedTestSources) source.id],
+        value: speedTestSourceById(ModStore.speedTestSourceId).id,
+        textOf: (id) => speedTestSourceById(id).name,
+        onSelected: (id) async {
+          await ModStore.setSpeedTestSourceId(id);
+          ref.read(speedTestSourceVersionProvider.notifier).bump();
+        },
       ),
       PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
@@ -180,6 +191,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   Widget build(BuildContext context) {
     final style = ref.watch(proxiesStyleSettingProvider);
     ref.watch(autoTestIntervalVersionProvider);
+    ref.watch(speedTestSourceVersionProvider);
+    ref.watch(speedTestRunningVersionProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final isInit = ref.watch(initProvider);
     final isUnlisted =
