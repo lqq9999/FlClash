@@ -1,14 +1,12 @@
 import 'dart:async';
 import 'dart:io';
 
-const speedTestTimeout = Duration(seconds: 10);
+const speedTestTimeout = Duration(seconds: 8);
 
-/// Per-node download cap; whichever of this or [speedTestTimeout] hits first.
-const speedTestMaxMegabytes = 50;
-const speedTestMaxBytes = speedTestMaxMegabytes * 1000000;
-
-/// A downloadable file a speed test measures against; several are offered
-/// because Cloudflare-fronted nodes cannot reach Cloudflare's own endpoint.
+/// A downloadable file a speed test measures against. The first entry is
+/// the default: Google and Firefox stay reachable through Cloudflare
+/// nodes, while CacheFly, Hetzner and Cloudflare fail the TLS handshake
+/// from a Cloudflare egress.
 class SpeedTestSource {
   const SpeedTestSource({
     required this.id,
@@ -21,13 +19,16 @@ class SpeedTestSource {
   final String name;
   final String url;
   final int megabytes;
-
-  /// Most one node downloads from this source: file size bounded by the cap.
-  int get cappedMegabytes =>
-      megabytes < speedTestMaxMegabytes ? megabytes : speedTestMaxMegabytes;
 }
 
 const speedTestSources = [
+  SpeedTestSource(
+    id: 'google152',
+    name: 'Google 152MB（默认）',
+    url: 'https://dl.google.com/linux/direct/'
+        'google-chrome-stable_current_amd64.deb',
+    megabytes: 152,
+  ),
   SpeedTestSource(
     id: 'cachefly50',
     name: 'CacheFly 50MB',
@@ -45,13 +46,6 @@ const speedTestSources = [
     name: 'Hetzner 100MB',
     url: 'https://speed.hetzner.de/100MB.bin',
     megabytes: 100,
-  ),
-  SpeedTestSource(
-    id: 'google152',
-    name: 'Google 152MB',
-    url: 'https://dl.google.com/linux/direct/'
-        'google-chrome-stable_current_amd64.deb',
-    megabytes: 152,
   ),
   SpeedTestSource(
     id: 'firefox93',
@@ -73,6 +67,15 @@ SpeedTestSource speedTestSourceById(String? id) {
     if (source.id == id) return source;
   }
   return speedTestSources.first;
+}
+
+/// Backup source retried once when [source] fails: Google and Firefox
+/// cover each other, everything else falls back to Google.
+SpeedTestSource speedTestFallbackSource(SpeedTestSource source) {
+  return switch (source.id) {
+    'google152' => speedTestSourceById('firefox93'),
+    _ => speedTestSourceById('google152'),
+  };
 }
 
 /// Outcome of one node's download: a peak speed, or why there is none.
@@ -168,7 +171,7 @@ Future<SpeedTestResult> downloadSpeedMbps(
   bool stopped() => isCancelled() || overall.elapsed >= speedTestTimeout;
   SpeedTestResult noData(Object? error) {
     if (isCancelled()) return const SpeedTestResult.stopped();
-    // The guard force-closes the client at the cap, so a close/reset
+    // The guard force-closes the client at the timeout, so a close/reset
     // error racing in at that point is the timeout, not the cause.
     if (overall.elapsed >= speedTestTimeout) {
       return const SpeedTestResult.failed('连接超时（没收到数据）');
@@ -208,14 +211,10 @@ Future<SpeedTestResult> downloadSpeedMbps(
         if (hasChunk != true) break;
         final chunk = chunks.current;
         if (!watch.isRunning) watch.start();
-        // Count only up to the cap, not the whole crossing chunk.
-        final counted = totalBytes + chunk.length > speedTestMaxBytes
-            ? speedTestMaxBytes - totalBytes
-            : chunk.length;
-        windowBytes += counted;
-        totalBytes += counted;
+        windowBytes += chunk.length;
+        totalBytes += chunk.length;
         sample(false);
-        if (totalBytes >= speedTestMaxBytes || stopped()) break;
+        if (stopped()) break;
       }
     } finally {
       unawaited(chunks.cancel());

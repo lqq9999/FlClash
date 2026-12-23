@@ -63,8 +63,23 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           ProxiesSortType.delay => appLocalizations.delay,
           ProxiesSortType.name => appLocalizations.name,
         },
-        onSelected: (type) =>
-            _updateStyle((state) => state.copyWith(sortType: type)),
+        onSelected: (type) {
+          if (ModStore.smartSort) {
+            ModStore.setSmartSort(false);
+            ref.read(smartSortVersionProvider.notifier).bump();
+          }
+          _updateStyle((state) => state.copyWith(sortType: type));
+        },
+      ),
+      PopupMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '综合排序（延迟+速度）',
+        checked: ModStore.smartSort,
+        onPressed: () async {
+          await ModStore.setSmartSort(!ModStore.smartSort);
+          ref.read(smartSortVersionProvider.notifier).bump();
+          ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
+        },
       ),
       _optionsMenuItem(
         glyph: AppGlyphs.dashboard,
@@ -130,12 +145,22 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         section: const PopupMenuSection(),
         onPressed: () => speedTestCurrentGroup(context, ref),
       ),
+      PopupMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '速度测速（只测没结果的）',
+        onPressed: () =>
+            speedTestCurrentGroup(context, ref, onlyMissing: true),
+      ),
       _optionsMenuItem(
         glyph: AppGlyphs.speed,
         label: '速度测速地址',
         options: [for (final source in speedTestSources) source.id],
         value: speedTestSourceById(ModStore.speedTestSourceId).id,
         textOf: (id) => speedTestSourceById(id).name,
+        note:
+            '说明：CF 节点推荐 Google / Firefox；\n'
+            'CacheFly、Hetzner、Cloudflare 经 CF 节点\n'
+            '会 TLS 握手失败，测不出速度',
         onSelected: (id) async {
           await ModStore.setSpeedTestSourceId(id);
           ref.read(speedTestSourceVersionProvider.notifier).bump();
@@ -207,6 +232,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ref.watch(speedTestSourceVersionProvider);
     ref.watch(speedTestRunningVersionProvider);
     ref.watch(smartSelectVersionProvider);
+    ref.watch(smartSortVersionProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final isInit = ref.watch(initProvider);
     final isUnlisted =
@@ -294,6 +320,7 @@ PopupMenuItem _optionsMenuItem<T>({
   required String Function(T option) textOf,
   required ValueSetter<T> onSelected,
   PopupMenuSection? section,
+  String? note,
 }) {
   return PopupMenuItem(
     glyph: glyph,
@@ -306,6 +333,8 @@ PopupMenuItem _optionsMenuItem<T>({
           checked: option == value,
           onPressed: () => onSelected(option),
         ),
+      if (note != null)
+        PopupMenuItem(label: note, section: const PopupMenuSection()),
     ],
   );
 }

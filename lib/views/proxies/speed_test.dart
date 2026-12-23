@@ -33,6 +33,19 @@ class _SpeedSession {
   }
 }
 
+String _bothFailedReason(
+  SpeedTestSource first,
+  String firstReason,
+  SpeedTestSource second,
+  String secondReason,
+) {
+  String short(SpeedTestSource source) => source.name.split(' ').first;
+  if (firstReason == secondReason) {
+    return '$firstReason（${short(first)}/${short(second)} 都失败）';
+  }
+  return '${short(first)}：$firstReason；${short(second)}：$secondReason';
+}
+
 _SpeedSession? _activeSession;
 
 bool get speedTestRunning => _activeSession != null;
@@ -133,7 +146,11 @@ List<Proxy> _leafProxies(Group group, List<Group> groups) {
   return result;
 }
 
-Future<void> speedTestCurrentGroup(BuildContext context, WidgetRef ref) async {
+Future<void> speedTestCurrentGroup(
+  BuildContext context,
+  WidgetRef ref, {
+  bool onlyMissing = false,
+}) async {
   final active = _activeSession;
   if (active != null) {
     await _showProgressDialog(active);
@@ -160,23 +177,37 @@ Future<void> speedTestCurrentGroup(BuildContext context, WidgetRef ref) async {
     );
     return;
   }
-  final skipped = leaves.length - reachable.length;
+  final targets = onlyMissing
+      ? [
+          for (final proxy in reachable)
+            if ((ModStore.speedOf(profileId, proxy.name) ?? 0) <= 0) proxy,
+        ]
+      : reachable;
+  if (targets.isEmpty) {
+    dialogs.showBanner('「${group.name}」里通的节点都有速度结果了，无需再测');
+    return;
+  }
+  final skipped = leaves.length - targets.length;
   final source = speedTestSourceById(ModStore.speedTestSourceId);
+  final seconds = speedTestTimeout.inSeconds;
   final confirmed = await dialogs.showMessage(
     title: '速度测速',
     message: TextSpan(
       text:
-          '逐个测「${group.name}」里 ${reachable.length} 个延迟通的节点'
-          '${skipped > 0 ? '（跳过 $skipped 个没通/没测的）' : ''}。\n'
-          '测速地址：${source.name}，每个节点最多下载 '
-          '${source.cappedMegabytes} MB、最多 10 秒，哪个先到算哪个，'
-          '预计最大流量约 ${reachable.length * source.cappedMegabytes} MB。\n'
+          '逐个测「${group.name}」里 ${targets.length} 个'
+          '${onlyMissing ? '没速度结果、' : ''}延迟通的节点'
+          '${skipped > 0 ? '（跳过 $skipped 个）' : ''}。\n'
+          '测速地址：${source.name}，每个节点最多测 $seconds 秒'
+          '（文件下完提前结束），失败会自动换备用地址重试一次。'
+          '流量取决于节点速度，快节点 $seconds 秒可能下载很多；'
+          '按文件大小算上限约 ${targets.length * source.megabytes} MB，'
+          '失败重试可能翻倍。\n'
           '测速中可以随时停止。',
     ),
     confirmText: '开始测速',
   );
   if (confirmed != true || !context.mounted) return;
-  await _runSpeedTests(ref, reachable, skipped: skipped, source: source);
+  await _runSpeedTests(ref, targets, skipped: skipped, source: source);
 }
 
 Future<void> speedTestSingle(
@@ -299,22 +330,60 @@ Future<void> _runSpeedTests(
           abortReason ??= environmentAbort();
           if (abortReason != null) break;
           index++;
-          progress.value = '第 $index/${proxies.length} 个：${proxy.name}';
-          final result = await downloadSpeedMbps(
-            ports[proxy.name]!,
-            url: session.source.url,
-            isCancelled: () =>
-                session.cancelled ||
-                ref.read(currentProfileIdProvider) != profileId,
-            onSample: (speed) {
-              if (session.cancelled) return;
-              progress.value =
-                  '第 $index/${proxies.length} 个：${proxy.name}\n'
-                  '当前 ${speed.toStringAsFixed(1)} MB/s';
-            },
-          );
+          var label = '第 $index/${proxies.length} 个：${proxy.name}';
+          progress.value = label;
+          ModStore.liveSpeed = (profileId, proxy.name, 0);
+          ref.read(speedVersionProvider.notifier).bump();
+          Future<SpeedTestResult> attempt(SpeedTestSource source) {
+            return downloadSpeedMbps(
+              ports[proxy.name]!,
+              url: source.url,
+              isCancelled: () =>
+                  session.cancelled ||
+                  ref.read(currentProfileIdProvider) != profileId,
+              onSample: (speed) {
+                if (session.cancelled) return;
+                progress.value =
+                    '$label\n当前 ${speed.toStringAsFixed(1)} MB/s';
+                ModStore.liveSpeed = (profileId, proxy.name, speed);
+                ref.read(speedVersionProvider.notifier).bump();
+              },
+            );
+          }
+
+          var result = await attempt(session.source);
           abortReason ??= environmentAbort();
-          if (abortReason != null || session.cancelled) break;
+          if (result.mbps == null &&
+              result.failure != null &&
+              !session.cancelled &&
+              abortReason == null) {
+            final fallback = speedTestFallbackSource(session.source);
+            label = '$label（换源重试 ${fallback.name}）';
+            progress.value = '$label…';
+            ModStore.liveSpeed = (profileId, proxy.name, 0);
+            ref.read(speedVersionProvider.notifier).bump();
+            final retried = await attempt(fallback);
+            abortReason ??= environmentAbort();
+            if (retried.mbps != null) {
+              result = retried;
+            } else if (retried.failure != null) {
+              result = SpeedTestResult.failed(
+                _bothFailedReason(
+                  session.source,
+                  result.failure!,
+                  fallback,
+                  retried.failure!,
+                ),
+              );
+            } else {
+              result = retried;
+            }
+          }
+          ModStore.liveSpeed = null;
+          if (abortReason != null || session.cancelled) {
+            ref.read(speedVersionProvider.notifier).bump();
+            break;
+          }
           if (result.mbps == null) {
             noteFailure(proxy.name, result.failure ?? '未知原因');
             await ModStore.recordSpeed(profileId, proxy.name, 0);
@@ -327,6 +396,7 @@ Future<void> _runSpeedTests(
             );
           }
           ref.read(speedVersionProvider.notifier).bump();
+          ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
         }
       } finally {
         ModStore.speedTestListeners = const [];
@@ -345,6 +415,7 @@ Future<void> _runSpeedTests(
   } finally {
     session.finished = true;
     _activeSession = null;
+    ModStore.liveSpeed = null;
     ModStore.speedTestRunning = false;
     ref.read(speedTestRunningVersionProvider.notifier).bump();
     session.closeDialog?.call();

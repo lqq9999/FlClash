@@ -104,6 +104,18 @@ class SpeedTestRunningVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Smart-sort toggle edits, same bump pattern.
+final smartSortVersionProvider = NotifierProvider<SmartSortVersion, int>(
+  SmartSortVersion.new,
+);
+
+class SmartSortVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Smart selection toggle edits, same bump pattern.
 final smartSelectVersionProvider = NotifierProvider<SmartSelectVersion, int>(
   SmartSelectVersion.new,

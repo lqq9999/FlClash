@@ -53,6 +53,8 @@ class ProxyWorker {
     required DelayMap delayMap,
     required Map<String, String> selectedMap,
     required String defaultTestUrl,
+    bool smartSort = false,
+    Map<String, double> speedMap = const {},
   }) {
     if (_closed || _needsReset) {
       return Future.value(null);
@@ -66,6 +68,8 @@ class ProxyWorker {
       delayMap: delayMap,
       selectedMap: selectedMap,
       defaultTestUrl: defaultTestUrl,
+      smartSort: smartSort,
+      speedMap: speedMap,
     ));
     return completer.future;
   }
@@ -239,6 +243,8 @@ typedef _BuildRequest = ({
   DelayMap delayMap,
   Map<String, String> selectedMap,
   String defaultTestUrl,
+  bool smartSort,
+  Map<String, double> speedMap,
 });
 
 typedef _GroupMetaPatch = ({
@@ -440,7 +446,9 @@ final class _ProxyWorkerState {
     _sent
       ..clear()
       ..addAll(nextSent);
-    _lastSortType = request.sortType;
+    // A smart-sorted build must not let the next none/name build reuse
+    // its order as if it were already sorted that way.
+    _lastSortType = request.smartSort ? null : request.sortType;
     _dirtyMembers.clear();
     _dirtyMeta.clear();
 
@@ -535,6 +543,18 @@ final class _ProxyWorkerState {
     Set<String> rebuiltMembers,
   ) {
     final result = <String, Group>{};
+    if (request.smartSort) {
+      final allUnsorted = [for (final name in orderedNames) _unsorted[name]!];
+      for (final group in sortGroupsSmart(
+        groups: allUnsorted,
+        delayMap: request.delayMap,
+        speedMap: request.speedMap,
+        defaultTestUrl: request.defaultTestUrl,
+      )) {
+        result[group.name] = group;
+      }
+      return result;
+    }
     switch (request.sortType) {
       case ProxiesSortType.none:
         for (final name in orderedNames) {

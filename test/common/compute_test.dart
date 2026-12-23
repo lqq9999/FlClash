@@ -278,6 +278,124 @@ void main() {
       expect(result[0].all, isA<EqualUnmodifiableListView<Proxy>>());
     });
 
+    test('sortGroupsSmart estimates unknown speed as tier median', () {
+      // proxy-b (50ms, unknown) estimates at proxy-a's 5.0 median, the
+      // 10% band puts lower delay first; dead proxy-c stays last
+      // despite its recorded speed.
+      final result = sortGroupsSmart(
+        groups: groups,
+        delayMap: delayMap,
+        speedMap: {'proxy-a': 5.0, 'proxy-c': 9.5},
+        defaultTestUrl: 'http://test.com',
+      );
+      expect(result[0].all.map((p) => p.name).toList(), [
+        'proxy-b',
+        'proxy-a',
+        'proxy-c',
+      ]);
+    });
+
+    test('sortGroupsSmart keeps fast high-delay proxies behind tier', () {
+      final result = sortGroupsSmart(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'p1', type: 'ss'),
+              Proxy(name: 'p2', type: 'ss'),
+              Proxy(name: 'p3', type: 'ss'),
+              Proxy(name: 'p4', type: 'ss'),
+              Proxy(name: 'p5', type: 'ss'),
+            ],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {'p1': 100, 'p2': 200, 'p3': 800, 'p4': 0},
+        },
+        speedMap: {'p1': 2.0, 'p2': 10.0, 'p3': 50.0, 'p4': 99.0},
+        defaultTestUrl: 'http://test.com',
+      );
+      expect(result[0].all.map((p) => p.name).toList(), [
+        'p2',
+        'p1',
+        'p3',
+        'p4',
+        'p5',
+      ]);
+    });
+
+    test('sortGroupsSmart prefers delay within 10% speed band', () {
+      final result = sortGroupsSmart(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'p2', type: 'ss'),
+              Proxy(name: 'p1', type: 'ss'),
+            ],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {'p1': 100, 'p2': 200},
+        },
+        speedMap: {'p1': 9.5, 'p2': 10.0},
+        defaultTestUrl: 'http://test.com',
+      );
+      expect(result[0].all.map((p) => p.name).toList(), ['p1', 'p2']);
+    });
+
+    test('sortGroupsSmart ranks unknown between known speeds', () {
+      final result = sortGroupsSmart(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'p3', type: 'ss'),
+              Proxy(name: 'p2', type: 'ss'),
+              Proxy(name: 'p1', type: 'ss'),
+            ],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {'p1': 100, 'p2': 150, 'p3': 200},
+        },
+        speedMap: {'p1': 10.0, 'p3': 2.0},
+        defaultTestUrl: 'http://test.com',
+      );
+      // Median of 10 and 2 estimates p2 at 6, between the two known.
+      expect(result[0].all.map((p) => p.name).toList(), ['p1', 'p2', 'p3']);
+    });
+
+    test('sortGroupsSmart all unknown falls back to delay, keeps slots', () {
+      final result = sortGroupsSmart(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'sub', type: 'Selector'),
+              Proxy(name: 'p2', type: 'ss'),
+              Proxy(name: 'p1', type: 'ss'),
+            ],
+          ),
+          const Group(
+            name: 'sub',
+            type: GroupType.Selector,
+            all: [Proxy(name: 'p1', type: 'ss')],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {'p1': 50, 'p2': 100},
+        },
+        speedMap: {},
+        defaultTestUrl: 'http://test.com',
+      );
+      expect(result[0].all.map((p) => p.name).toList(), ['sub', 'p1', 'p2']);
+    });
+
     test('preserves group count in result', () {
       final multiGroups = [
         ...groups,

@@ -225,7 +225,8 @@ class ProxiesAction extends _$ProxiesAction {
       final sortType = _autoSortArmed && styleSortType == ProxiesSortType.none
           ? ProxiesSortType.delay
           : styleSortType;
-      final DelayMap delayMap = sortType == ProxiesSortType.delay
+      final DelayMap delayMap =
+          sortType == ProxiesSortType.delay || ModStore.smartSort
           ? ref.read(delayDataSourceProvider)
           : const {};
       final groups = await ref
@@ -233,6 +234,10 @@ class ProxiesAction extends _$ProxiesAction {
           .build(
             sortType: sortType,
             delayMap: delayMap,
+            smartSort: ModStore.smartSort,
+            speedMap: ModStore.smartSort
+                ? ModStore.speedMapOf(ref.read(currentProfileIdProvider))
+                : const {},
             defaultTestUrl: ref.read(
               patchClashConfigProvider.select((state) => state.testUrl),
             ),

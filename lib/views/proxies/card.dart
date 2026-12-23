@@ -417,21 +417,39 @@ class _SpeedText extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(speedVersionProvider);
-    final speed = ModStore.speedOf(
-      ref.watch(currentProfileIdProvider),
-      proxy.name,
-    );
-    if (speed == null) {
+    final profileId = ref.watch(currentProfileIdProvider);
+    final live = ModStore.liveSpeed;
+    if (live != null && live.$1 == profileId && live.$2 == proxy.name) {
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Text(
+          live.$3 > 0 ? '${live.$3.toStringAsFixed(1)}MB/s' : '测速中',
+          maxLines: 1,
+          style: AppTextStyle.footnote
+              .of(context)
+              .copyWith(color: context.colorScheme.primary),
+        ),
+      );
+    }
+    final entry = ModStore.speedEntryOf(profileId, proxy.name);
+    if (entry == null) {
       return const SizedBox.shrink();
     }
+    final (speed, testedAt) = entry;
+    // Same 7-day freshness window smart selection uses.
+    final stale =
+        DateTime.now().millisecondsSinceEpoch - testedAt >
+        const Duration(days: 7).inMilliseconds;
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Text(
         speed > 0 ? '${speed.toStringAsFixed(1)}MB/s' : '—',
         maxLines: 1,
-        style: AppTextStyle.footnote
-            .of(context)
-            .copyWith(color: context.colorScheme.onSurfaceVariant),
+        style: AppTextStyle.footnote.of(context).copyWith(
+          color: context.colorScheme.onSurfaceVariant.withValues(
+            alpha: stale ? 0.45 : 1,
+          ),
+        ),
       ),
     );
   }

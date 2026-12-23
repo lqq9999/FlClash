@@ -31,6 +31,127 @@ List<Group> computeSort({
   };
 }
 
+/// Smart sort lives outside [ProxiesSortType]: a new enum value would
+/// need codegen for the generated JSON map, unavailable locally. It
+/// orders by the same delay+speed rule smart selection picks with, so
+/// the first proxy is the one automatic selection would choose.
+List<Group> sortGroupsSmart({
+  required List<Group> groups,
+  required DelayMap delayMap,
+  required Map<String, double> speedMap,
+  required String defaultTestUrl,
+}) {
+  return [
+    for (final group in groups)
+      if (group.name.contains('全部节点') || group.name.contains('所有节点'))
+        group
+      else
+        group.copyWith(
+          all: sortRealProxiesSmart(
+            proxies: group.all,
+            delays:
+                delayMap[group.testUrl.takeFirstValid([defaultTestUrl])] ??
+                const {},
+            speedMap: speedMap,
+            groupNames: {for (final g in groups) g.name},
+          ),
+        ),
+  ];
+}
+
+/// Live proxies within the delay tier (at most max(300ms, twice the
+/// fastest delay)) come first, ordered by estimated speed; unknown
+/// speeds (absent from [speedMap]: untested, failed, or stale) count
+/// as the tier median. Speeds within 10% of each other form a band
+/// ordered by delay, matching the smart pick's close-speed rule
+/// without a non-transitive comparator. Live proxies outside the tier
+/// follow by delay; dead or untested proxies keep their order last.
+/// Only real proxies move, like the delay sort.
+List<Proxy> sortRealProxiesSmart({
+  required List<Proxy> proxies,
+  required Map<String, int?> delays,
+  required Map<String, double> speedMap,
+  required Set<String> groupNames,
+}) {
+  final real = [
+    for (final proxy in proxies)
+      if (isRealProxy(proxy, groupNames)) proxy,
+  ];
+  if (real.length <= 1) return proxies;
+  final indexed = real.indexed.toList();
+  int delayOf((int, Proxy) entry) => delays[entry.$2.name] ?? 0;
+  final live = [
+    for (final entry in indexed)
+      if (delayOf(entry) > 0) entry,
+  ];
+  final dead = [
+    for (final entry in indexed)
+      if (delayOf(entry) <= 0) entry,
+  ];
+  var fastest = 0;
+  for (final entry in live) {
+    final delay = delayOf(entry);
+    if (fastest == 0 || delay < fastest) fastest = delay;
+  }
+  final tierLimit = fastest * 2 > 300 ? fastest * 2 : 300;
+  final tier = [
+    for (final entry in live)
+      if (delayOf(entry) <= tierLimit) entry,
+  ];
+  final outside = [
+    for (final entry in live)
+      if (delayOf(entry) > tierLimit) entry,
+  ]..sort((a, b) {
+    final byDelay = delayOf(a).compareTo(delayOf(b));
+    return byDelay != 0 ? byDelay : a.$1.compareTo(b.$1);
+  });
+  final known = [
+    for (final entry in tier)
+      if ((speedMap[entry.$2.name] ?? 0) > 0) speedMap[entry.$2.name]!,
+  ]..sort();
+  final median = known.isEmpty
+      ? 0.0
+      : known.length.isOdd
+      ? known[known.length ~/ 2]
+      : (known[known.length ~/ 2 - 1] + known[known.length ~/ 2]) / 2;
+  double estimated((int, Proxy) entry) {
+    final speed = speedMap[entry.$2.name] ?? 0;
+    return speed > 0 ? speed : median;
+  }
+
+  tier.sort((a, b) {
+    final bySpeed = estimated(b).compareTo(estimated(a));
+    if (bySpeed != 0) return bySpeed;
+    final byDelay = delayOf(a).compareTo(delayOf(b));
+    return byDelay != 0 ? byDelay : a.$1.compareTo(b.$1);
+  });
+  final tierSorted = <(int, Proxy)>[];
+  var bandStart = 0;
+  while (bandStart < tier.length) {
+    final bandTop = estimated(tier[bandStart]);
+    var bandEnd = bandStart + 1;
+    while (bandEnd < tier.length &&
+        estimated(tier[bandEnd]) >= bandTop * 0.9) {
+      bandEnd++;
+    }
+    final band = tier.sublist(bandStart, bandEnd)
+      ..sort((a, b) {
+        final byDelay = delayOf(a).compareTo(delayOf(b));
+        return byDelay != 0 ? byDelay : a.$1.compareTo(b.$1);
+      });
+    tierSorted.addAll(band);
+    bandStart = bandEnd;
+  }
+  final sorted = [
+    for (final entry in [...tierSorted, ...outside, ...dead]) entry.$2,
+  ];
+  var index = 0;
+  return EqualUnmodifiableListView<Proxy>([
+    for (final proxy in proxies)
+      isRealProxy(proxy, groupNames) ? sorted[index++] : proxy,
+  ]);
+}
+
 List<Group> _sortGroupsByDelay({
   required List<Group> groups,
   required DelayMap delayMap,

@@ -132,6 +132,39 @@ class ModStore {
     return (entry[0] as double, entry[1] as int);
   }
 
+  /// Known speeds by proxy name for one profile, for smart sorting:
+  /// positive and measured within 7 days, matching smart selection's
+  /// freshness rule. Anything else counts as unknown there.
+  static Map<String, double> speedMapOf(int? profileId) {
+    if (profileId == null) return const {};
+    final prefix = '$profileId|';
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final freshWindow = const Duration(days: 7).inMilliseconds;
+    return {
+      for (final entry in speedCache.entries)
+        if (entry.key.startsWith(prefix) &&
+            (entry.value[0] as double) > 0 &&
+            now - (entry.value[1] as int) <= freshWindow)
+          entry.key.substring(prefix.length): entry.value[0] as double,
+    };
+  }
+
+  /// Node being speed-tested right now and its latest sample, shown live
+  /// on its card; null outside a test.
+  static (int?, String, double)? liveSpeed;
+
+  /// Smart-sort proxies by delay+speed instead of the style sort type.
+  static bool? _smartSort;
+
+  static bool get smartSort =>
+      _smartSort ?? _prefs?.getBool('mod_sort_by_speed') ?? false;
+
+  static Future<void> setSmartSort(bool value) async {
+    _smartSort = value;
+    await ensureLoaded();
+    await _prefs?.setBool('mod_sort_by_speed', value);
+  }
+
   // --- Smart selection (delay + speed), off unless the user enables it. ---
   static bool? _smartSelect;
 
@@ -204,9 +237,9 @@ class ModStore {
     await _prefs?.setString('mod_speed_cache', json.encode(speedCache));
   }
 
-  // --- Speed test source id; defaults to CacheFly, not Cloudflare. ---
+  // --- Speed test source id; defaults to Google, which CF nodes reach. ---
   static String get speedTestSourceId =>
-      _prefs?.getString('mod_speed_test_source') ?? 'cachefly50';
+      _prefs?.getString('mod_speed_test_source') ?? 'google152';
 
   static Future<void> setSpeedTestSourceId(String id) async {
     await ensureLoaded();
