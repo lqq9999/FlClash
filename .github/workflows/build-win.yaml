@@ -1,0 +1,78 @@
+name: build-win
+on:
+  push:
+    branches: [main]
+    paths: ['.github/workflows/build-win.yaml']
+  workflow_dispatch:
+concurrency:
+  group: build-win-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+env:
+  FLUTTER_VERSION: '3.50.3'
+  GO_VERSION: '1.27.3'
+  CA_BUNDLE: cacert-2026-09-25.pem
+  CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
+jobs:
+  windows:
+    name: Windows amd64 mod
+    runs-on: windows-2022
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Enable git long paths
+        run: git config --global core.longpaths true
+      - name: Fetch CA certificates
+        shell: bash
+        run: |
+          mkdir -p concord/assets
+          bundle=concord/assets/ca-certificates.crt
+          curl -fsSL --retry 3 -o "$bundle" "https://curl.se/ca/$CA_BUNDLE"
+          echo "$CA_BUNDLE_SHA256  $bundle" | sha256sum -c -
+      - name: Setup Rust cache
+        uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            concord
+            plugins/native/rust
+            services/helper
+          cache-directories: .dart_tool/hooks_runner
+      - name: Install NASM
+        shell: bash
+        run: |
+          choco install nasm --no-progress -y > /dev/null
+          echo 'C:\Program Files\NASM' >> "$GITHUB_PATH"
+          echo 'LIBCLANG_PATH=C:\Program Files\LLVM\bin' >> "$GITHUB_ENV"
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          channel: master
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+      - name: Setup Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+          cache: true
+          cache-dependency-path: concord/crates/tsnet/go/go.sum
+      - name: Bump build number
+        shell: bash
+        run: |
+          build=$(date -u +%Y%m%d%H)
+          sed -i -E "s/^(version: [0-9.]+)\+[0-9]+/\1+$build/" pubspec.yaml
+          grep '^version:' pubspec.yaml
+      - name: Get Flutter Dependency
+        run: |
+          flutter --version
+          flutter pub get
+      - name: Build Windows amd64
+        run: dart tool/package.dart windows --targets exe --env stable -v
+      - name: Upload
+        uses: actions/upload-artifact@v4
+        with:
+          name: flclash-mod-windows
+          path: dist/*
+          if-no-files-found: error
