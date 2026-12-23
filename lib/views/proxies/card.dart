@@ -504,11 +504,20 @@ class _DelayTextState extends ConsumerState<_DelayText> {
                     height: slot,
                     width: slot,
                     child: _withFocusRing(context, switch (phase) {
-                      DelayTestPhase.running => ActivityIndicator(size: slot),
-                      DelayTestPhase.queued => GlyphIcon(
-                        AppGlyphs.clock,
-                        size: slot,
-                        color: context.colorScheme.onSurfaceVariant.opacity38,
+                      DelayTestPhase.running ||
+                      DelayTestPhase.queued => Center(
+                        child: Text(
+                          '…',
+                          maxLines: 1,
+                          style: AppTextStyle.caption2
+                              .of(context, emphasized: true)
+                              .copyWith(
+                                color: context
+                                    .colorScheme
+                                    .onSurfaceVariant
+                                    .opacity38,
+                              ),
+                        ),
                       ),
                       null => HoverTooltip(
                         message: context.appLocalizations.delayTest,
