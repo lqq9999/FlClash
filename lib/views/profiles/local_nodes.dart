@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -43,7 +44,7 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
         if (line.trim().isNotEmpty) line.trim(),
     ];
     if (links.isEmpty) {
-      setState(() => _error = '先粘贴节点链接');
+      setState(() => _error = '先粘贴节点链接或订阅链接');
       return;
     }
     final isSubscription =
@@ -111,7 +112,7 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
         autocorrect: false,
         enableIMEPersonalizedLearning: false,
         decoration: InputDecoration(
-          hintText: '粘贴节点链接，一行一个；或机场订阅链接\nvless://…',
+          hintText: '粘贴节点链接或订阅链接\n节点链接一行一个；订阅链接只提取里面的节点',
           errorText: _error,
           errorMaxLines: 4,
         ),
@@ -193,7 +194,7 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
           : nodes.isEmpty
           ? NullStatus(
               label: '还没有节点',
-              description: '点右上角加号，粘贴节点链接添加',
+              description: '点右上角加号，粘贴节点链接或订阅链接添加',
               illustration: NullStatusIllustration.profile,
             )
           : ListView(
@@ -228,6 +229,8 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   }
 }
 
+var _includeProbeRunning = false;
+
 /// Picks which separately added nodes one profile includes when it runs.
 class IncludeLocalNodesView extends ConsumerStatefulWidget {
   const IncludeLocalNodesView({super.key, required this.profile});
@@ -249,6 +252,10 @@ class _IncludeLocalNodesViewState
   );
   var _query = '';
   var _saving = false;
+  final _collapsed = <int>{};
+  final _delays = <String, int>{};
+  final _probeAbort = Completer<void>();
+  var _probeCancelled = false;
   String? _position;
   List<String> _groupNames = const [];
 
@@ -267,6 +274,8 @@ class _IncludeLocalNodesViewState
 
   @override
   void dispose() {
+    _probeCancelled = true;
+    if (!_probeAbort.isCompleted) _probeAbort.complete();
     _searchController.dispose();
     super.dispose();
   }
@@ -286,8 +295,123 @@ class _IncludeLocalNodesViewState
             ),
       }.contains,
     );
+    for (final group in groups) {
+      if (groups.length > 1 && group.nodes.length > 30) {
+        _collapsed.add(group.profile.id);
+      }
+      for (final node in group.nodes) {
+        final name = node['name'].toString();
+        final delay =
+            ModStore.delayCache['${group.profile.id}|$name']?[0] ??
+            ModStore.delayCache['${widget.profile.id}|$name']?[0];
+        if (delay != null && delay != 0) {
+          _delays[ProfilesAction.includedNodeKey(group.profile.id, name)] =
+              delay;
+        }
+      }
+    }
     if (mounted) {
       setState(() => _groups = groups);
+      unawaited(_probeDelays(groups));
+    }
+  }
+
+  /// These nodes may not be in the running config, so copies under a
+  /// unique prefix are injected for the probe and removed after; the
+  /// speed-test flag keeps speed/geo sessions and continuous delay
+  /// testing out meanwhile.
+  Future<void> _probeDelays(
+    List<({Profile profile, String label, List<Map<String, dynamic>> nodes})>
+    groups,
+  ) async {
+    final targets = [
+      for (final group in groups)
+        for (final node in group.nodes)
+          (sourceId: group.profile.id, node: node),
+    ];
+    if (targets.isEmpty || _includeProbeRunning) return;
+    final container = globalState.container;
+    if (ModStore.speedTestRunning) {
+      dialogs.showBanner('测速进行中，这页的延迟先不测', level: BannerLevel.warning);
+      return;
+    }
+    if (container.read(coreStatusProvider) != CoreStatus.connected) {
+      dialogs.showBanner('VPN 没开，这页的延迟没测', level: BannerLevel.warning);
+      return;
+    }
+    _includeProbeRunning = true;
+    ModStore.speedTestRunning = true;
+    final startProfileId = container.read(currentProfileIdProvider);
+    final prefix =
+        '__mod_probe_${DateTime.now().millisecondsSinceEpoch}_';
+    bool stale() =>
+        _probeCancelled ||
+        container.read(currentProfileIdProvider) != startProfileId ||
+        container.read(coreStatusProvider) != CoreStatus.connected;
+    var injected = false;
+    try {
+      ModStore.probeNodes = [
+        for (var i = 0; i < targets.length; i++)
+          {...targets[i].node, 'name': '$prefix$i'},
+      ];
+      injected = true;
+      final applied = await container
+          .read(setupActionProvider.notifier)
+          .applyProfile(silence: true, force: true);
+      if (!applied) {
+        if (mounted) {
+          dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
+        }
+        return;
+      }
+      if (stale()) return;
+      final url = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
+      final timeout = container.read(appSettingProvider).delayTestTimeout;
+      final pool = TaskPool(maxConcurrentDelayTests);
+      await Future.wait([
+        for (var i = 0; i < targets.length; i++)
+          pool.run(() async {
+            if (stale()) return;
+            try {
+              final result = await container
+                  .read(coreHandlerProvider)
+                  .api
+                  .testDelay(
+                    '$prefix$i',
+                    url: url,
+                    timeout: timeout,
+                    abort: _probeAbort.future,
+                  );
+              final name = targets[i].node['name'].toString();
+              ModStore.recordDelay(targets[i].sourceId, name, result.value);
+              if (widget.profile.id != targets[i].sourceId) {
+                ModStore.recordDelay(widget.profile.id, name, result.value);
+              }
+              _delays[ProfilesAction.includedNodeKey(
+                    targets[i].sourceId,
+                    name,
+                  )] =
+                  result.value;
+              if (mounted) setState(() {});
+            } catch (_) {}
+          }),
+      ]);
+    } catch (_) {
+      if (mounted) {
+        dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
+      }
+    } finally {
+      ModStore.probeNodes = const [];
+      if (injected &&
+          container.read(coreStatusProvider) == CoreStatus.connected) {
+        try {
+          await container
+              .read(setupActionProvider.notifier)
+              .applyProfile(silence: true, force: true);
+        } catch (_) {}
+      }
+      ModStore.speedTestRunning = false;
+      _includeProbeRunning = false;
     }
   }
 
@@ -324,7 +448,7 @@ class _IncludeLocalNodesViewState
     final groups = _groups;
     final total = groups?.fold(0, (sum, group) => sum + group.nodes.length);
     return Scaffold(
-      title: '包含本地节点',
+      title: '包含额外节点',
       confirmationAction: IconButtonData(
         glyph: AppGlyphs.check,
         onPressed: _save,
@@ -376,15 +500,11 @@ class _IncludeLocalNodesViewState
                     children: [
                       for (final group in groups)
                         if (group.nodes.any(_matches)) ...[
-                          Padding(
-                            padding: const EdgeInsets.only(top: 12, bottom: 4),
-                            child: Text(
-                              '${group.label}（${group.nodes.length} 个）',
-                              style: AppTextStyle.headline.of(context),
-                            ),
-                          ),
-                          for (final node in group.nodes)
-                            if (_matches(node))
+                          _groupHeader(context, group),
+                          if (_query.isNotEmpty ||
+                              !_collapsed.contains(group.profile.id))
+                            for (final node in group.nodes)
+                              if (_matches(node))
                               DecorationListItem(
                                 title: Text(
                                   node['name'].toString(),
@@ -397,18 +517,10 @@ class _IncludeLocalNodesViewState
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),
-                                trailing: Checkbox(
-                                  value: _picked.contains(
-                                    ProfilesAction.includedNodeKey(
-                                      group.profile.id,
-                                      node['name'].toString(),
-                                    ),
-                                  ),
-                                  isCircle: true,
-                                  onChanged: (_) => _toggle(
-                                    group.profile.id,
-                                    node['name'].toString(),
-                                  ),
+                                trailing: _delayTrailing(
+                                  context,
+                                  group.profile.id,
+                                  node,
                                 ),
                                 onPressed: () => _toggle(
                                   group.profile.id,
@@ -421,6 +533,120 @@ class _IncludeLocalNodesViewState
                 ),
               ],
             ),
+    );
+  }
+
+  Widget _delayTrailing(
+    BuildContext context,
+    int sourceId,
+    Map<String, dynamic> node,
+  ) {
+    final name = node['name'].toString();
+    final delay = _delays[ProfilesAction.includedNodeKey(sourceId, name)];
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        if (delay != null && delay != 0)
+          Padding(
+            padding: const EdgeInsets.only(right: 8),
+            child: Text(
+              delay > 0 ? '$delay ms' : '超时',
+              style: TextStyle(
+                color: context.colorScheme.delayColor(delay),
+              ),
+            ),
+          ),
+        Checkbox(
+          value: _picked.contains(
+            ProfilesAction.includedNodeKey(sourceId, name),
+          ),
+          isCircle: true,
+          onChanged: (_) => _toggle(sourceId, name),
+        ),
+      ],
+    );
+  }
+
+  Widget _groupHeader(
+    BuildContext context,
+    ({Profile profile, String label, List<Map<String, dynamic>> nodes})
+    group,
+  ) {
+    final visible = [
+      for (final node in group.nodes)
+        if (_matches(node)) node,
+    ];
+    final pickedCount = group.nodes
+        .where(
+          (node) => _picked.contains(
+            ProfilesAction.includedNodeKey(
+              group.profile.id,
+              node['name'].toString(),
+            ),
+          ),
+        )
+        .length;
+    final allVisiblePicked = visible.every(
+      (node) => _picked.contains(
+        ProfilesAction.includedNodeKey(
+          group.profile.id,
+          node['name'].toString(),
+        ),
+      ),
+    );
+    final collapsed =
+        _query.isEmpty && _collapsed.contains(group.profile.id);
+    return Padding(
+      padding: const EdgeInsets.only(top: 12, bottom: 4),
+      child: Row(
+        children: [
+          Expanded(
+            child: GestureDetector(
+              behavior: HitTestBehavior.opaque,
+              onTap: () => setState(() {
+                if (!_collapsed.remove(group.profile.id)) {
+                  _collapsed.add(group.profile.id);
+                }
+              }),
+              child: Row(
+                children: [
+                  GlyphIcon(
+                    collapsed
+                        ? AppGlyphs.chevronForward
+                        : AppGlyphs.chevronDown,
+                  ),
+                  const SizedBox(width: 4),
+                  Flexible(
+                    child: Text(
+                      '${group.label}（已勾 $pickedCount/'
+                      '${group.nodes.length}）',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: AppTextStyle.headline.of(context),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          TextButton(
+            onPressed: () => setState(() {
+              for (final node in visible) {
+                final key = ProfilesAction.includedNodeKey(
+                  group.profile.id,
+                  node['name'].toString(),
+                );
+                if (allVisiblePicked) {
+                  _picked.remove(key);
+                } else {
+                  _picked.add(key);
+                }
+              }
+            }),
+            child: Text(allVisiblePicked ? '全不选' : '全选'),
+          ),
+        ],
+      ),
     );
   }
 

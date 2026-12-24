@@ -25,6 +25,7 @@ class ExitGeo {
   const ExitGeo({
     required this.ip,
     this.country,
+    this.countryCode,
     this.region,
     this.city,
     this.isp,
@@ -35,6 +36,7 @@ class ExitGeo {
 
   final String ip;
   final String? country;
+  final String? countryCode;
   final String? region;
   final String? city;
   final String? isp;
@@ -45,6 +47,7 @@ class ExitGeo {
   ExitGeo withCleanliness(ExitCleanliness? value) => ExitGeo(
     ip: ip,
     country: country,
+    countryCode: countryCode,
     region: region,
     city: city,
     isp: isp,
@@ -82,6 +85,7 @@ ExitGeo? _fromIpWho(Map<String, dynamic> json) {
   return ExitGeo(
     ip: ip,
     country: _text(json['country']),
+    countryCode: _text(json['country_code']),
     region: _text(json['region']),
     city: _text(json['city']),
     isp: _text(connection['isp']) ?? _text(connection['org']),
@@ -98,6 +102,7 @@ ExitGeo? _fromIpQuery(Map<String, dynamic> json) {
   return ExitGeo(
     ip: ip,
     country: _text(location['country']),
+    countryCode: _text(location['country_code']),
     region: _text(location['state']),
     city: _text(location['city']),
     isp: _text(isp['isp']) ?? _text(isp['org']),
@@ -347,4 +352,15 @@ Future<ExitGeoResult> fetchExitGeo(
     }
   }
   return ExitGeoResult.failed(firstFailure ?? '未知原因');
+}
+
+/// Regional-indicator flag for an ISO country code, '' when unusable.
+String flagEmoji(String? countryCode) {
+  final code = countryCode?.trim().toUpperCase() ?? '';
+  if (code.length != 2) return '';
+  final units = code.codeUnits;
+  if (units.any((unit) => unit < 0x41 || unit > 0x5A)) return '';
+  return String.fromCharCodes([
+    for (final unit in units) 0x1F1E6 + unit - 0x41,
+  ]);
 }

@@ -89,4 +89,18 @@ void main() {
       expect(gradeCleanliness(const RiskVotes(), null), isNull);
     });
   });
+
+  group('flagEmoji', () {
+    test('builds regional indicators', () {
+      expect(flagEmoji('SG'), '🇸🇬');
+      expect(flagEmoji('jp'), '🇯🇵');
+    });
+
+    test('unusable codes give empty', () {
+      expect(flagEmoji(null), '');
+      expect(flagEmoji(''), '');
+      expect(flagEmoji('USA'), '');
+      expect(flagEmoji('S1'), '');
+    });
+  });
 }

@@ -237,6 +237,17 @@ class SetupProfileBuilder {
         ' });'
         ' }',
       )
+      ..writeln('  var __probe = ${json.encode(ModStore.probeNodes)};')
+      ..writeln(
+        '  if (__probe.length && config) {'
+        ' if (!Array.isArray(config.proxies)) config.proxies = [];'
+        ' __probe.forEach(function (node) {'
+        ' var p = {};'
+        ' for (var k in node) p[k] = node[k];'
+        ' delete p["dialer-proxy"];'
+        ' config.proxies.push(p); });'
+        ' }',
+      )
       ..writeln('  var __dialers = ${json.encode(dialers)};')
       ..writeln(
         '  if (config && Array.isArray(config.proxies)) {'
@@ -380,6 +391,9 @@ class SetupProfileBuilder {
       } else {
         groups.add(extra);
       }
+    }
+    for (final node in ModStore.probeNodes) {
+      proxies.add({...node}..remove('dialer-proxy'));
     }
     final text = await encodeYamlTask({
       'proxies': proxies,

@@ -487,7 +487,7 @@ class ProfileItem extends ConsumerWidget {
       if (!isLocalNodes)
         PopupMenuItem(
           glyph: AppGlyphs.proxies,
-          label: '包含本地节点',
+          label: '包含额外节点',
           onPressed: () {
             BaseNavigator.push(
               context,

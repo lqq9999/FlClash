@@ -376,6 +376,11 @@ class ModStore {
   /// does not steal bandwidth from the download.
   static bool speedTestRunning = false;
 
+  /// Nodes temporarily injected into the running config so their delay
+  /// can be probed from the include picker; empty outside a probe. Names
+  /// carry a unique prefix the caller maps results back through.
+  static List<Map<String, dynamic>> probeNodes = const [];
+
   // --- Continuous delay-test interval per profile, in seconds (0 = off). ---
   static Map<String, int> _intMap(String key) {
     final raw = _prefs?.getString(key);
