@@ -95,7 +95,7 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return AlertDialog(
-      title: '添加单节点',
+      title: '添加节点/订阅',
       hasFields: true,
       actions: [
         TextButton(
@@ -184,7 +184,7 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
       title: widget.title,
       actions: [
         IconButton(
-          tooltip: '添加单节点',
+          tooltip: '添加节点/订阅',
           onPressed: _handleAdd,
           icon: const GlyphIcon(AppGlyphs.addCircle),
         ),
@@ -336,7 +336,7 @@ class _IncludeLocalNodesViewState
           : total == 0
           ? const NullStatus(
               label: '还没有单独添加的节点',
-              description: '先在添加配置里用「添加单节点」加节点或机场订阅，再回来勾选',
+              description: '先在添加配置里用「添加节点/订阅」加节点或机场订阅，再回来勾选',
               illustration: NullStatusIllustration.profile,
             )
           : Column(

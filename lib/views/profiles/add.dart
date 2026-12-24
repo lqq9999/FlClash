@@ -158,7 +158,7 @@ class AddProfileMenu extends ConsumerWidget {
             ),
           PopupMenuItem(
             glyph: AppGlyphs.proxies,
-            label: '添加单节点',
+            label: '添加节点/订阅',
             onPressed: () => _toAddLocalNode(context, ref),
           ),
           PopupMenuItem(
