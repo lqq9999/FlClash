@@ -24,13 +24,28 @@ String _geoText(String nodeName, ExitGeo geo) {
     '出口 IP：${geo.ip}',
     if (place.isNotEmpty) '落地区域：$place',
     if (geo.isp != null) '运营商：${geo.isp}',
+    if (geo.cleanliness != null)
+      '干净程度：${geo.cleanliness!.label}（${geo.cleanliness!.detail}）',
     if (geo.timezone != null) '时区：${geo.timezone}',
   ].join('\n');
 }
 
-Widget _geoBody(BuildContext context, String text) {
+Widget _geoBody(
+  BuildContext context,
+  String text,
+  CleanlinessGrade? grade,
+) {
   final valueStyle = TextStyle(
     color: context.colorScheme.onSurface,
+    fontWeight: FontWeight.w700,
+  );
+  final gradeStyle = TextStyle(
+    color: context.colorScheme.delayColor(switch (grade) {
+      CleanlinessGrade.clean => 100,
+      CleanlinessGrade.fair => 600,
+      CleanlinessGrade.dirty => -1,
+      null => null,
+    }),
     fontWeight: FontWeight.w700,
   );
   final spans = <TextSpan>[];
@@ -43,9 +58,18 @@ Widget _geoBody(BuildContext context, String text) {
       spans.add(TextSpan(text: line));
     } else {
       spans.add(TextSpan(text: line.substring(0, colon + 1)));
-      spans.add(
-        TextSpan(text: line.substring(colon + 1), style: valueStyle),
-      );
+      final value = line.substring(colon + 1);
+      final bracket = value.indexOf('（');
+      if (grade != null && line.startsWith('干净程度：') && bracket > 0) {
+        spans.add(
+          TextSpan(text: value.substring(0, bracket), style: gradeStyle),
+        );
+        spans.add(
+          TextSpan(text: value.substring(bracket), style: valueStyle),
+        );
+      } else {
+        spans.add(TextSpan(text: value, style: valueStyle));
+      }
     }
   }
   return Text.rich(TextSpan(children: spans));
@@ -73,7 +97,9 @@ Future<void> showExitGeo(
   _geoRunning = true;
   ModStore.speedTestRunning = true;
   final profileId = ref.read(currentProfileIdProvider);
-  final body = ValueNotifier<String>('正在查「${proxy.name}」的落地区域…');
+  final body = ValueNotifier<(String, CleanlinessGrade?)>(
+    ('正在查「${proxy.name}」的落地区域…', null),
+  );
   final finished = ValueNotifier<bool>(false);
   var cancelled = false;
   var popped = false;
@@ -115,9 +141,10 @@ Future<void> showExitGeo(
                     ),
                   ),
                 ],
-                child: ValueListenableBuilder<String>(
+                child: ValueListenableBuilder<(String, CleanlinessGrade?)>(
                   valueListenable: body,
-                  builder: (context, text, _) => _geoBody(context, text),
+                  builder: (context, value, _) =>
+                      _geoBody(context, value.$1, value.$2),
                 ),
               );
             },
@@ -146,15 +173,15 @@ Future<void> showExitGeo(
         .applyProfile(silence: true, force: true);
     if (cancelled) return;
     if (!applied) {
-      body.value = '查询失败：查询端口注入失败，配置已恢复';
+      body.value = ('查询失败：查询端口注入失败，配置已恢复', null);
       return;
     }
     if (ref.read(currentProfileIdProvider) != profileId) {
-      body.value = '查询失败：订阅已切换';
+      body.value = ('查询失败：订阅已切换', null);
       return;
     }
     if (ref.read(coreStatusProvider) != CoreStatus.connected) {
-      body.value = '查询失败：VPN 已关闭';
+      body.value = ('查询失败：VPN 已关闭', null);
       return;
     }
     final result = await fetchExitGeo(
@@ -164,10 +191,10 @@ Future<void> showExitGeo(
     );
     if (cancelled) return;
     body.value = result.geo != null
-        ? _geoText(proxy.name, result.geo!)
-        : '查询失败：${result.failure ?? '订阅已切换'}';
+        ? (_geoText(proxy.name, result.geo!), result.geo!.cleanliness?.grade)
+        : ('查询失败：${result.failure ?? '订阅已切换'}', null);
   } catch (error) {
-    if (!cancelled) body.value = '查询失败：$error';
+    if (!cancelled) body.value = ('查询失败：$error', null);
   } finally {
     ModStore.speedTestListeners = const [];
     if (injected) {
