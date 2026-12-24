@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:mocktail/mocktail.dart';
 import 'package:package_info_plus/package_info_plus.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:yaml/yaml.dart';
 
 import '../helpers/app_paths.dart';
@@ -38,7 +39,10 @@ void main() {
     if (home.existsSync()) home.deleteSync(recursive: true);
   });
 
-  setUp(() {
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    await ModStore.ensureLoaded();
+    await ModStore.setLocalNodesProfileId(null);
     mocks = coreMocks();
     when(
       () => mocks.api.checkFile(),
@@ -263,6 +267,93 @@ void main() {
       );
       expect(container.read(profilesProvider), isEmpty);
       verifyNever(() => mocks.api.checkFile());
+    });
+  });
+
+  group('local nodes', () {
+    test('accumulates nodes, renames duplicates, deletes one', () async {
+      const first = 'vless://id@hk.example.com:443#HK';
+      const second = 'trojan://pass@hk2.example.com:443#HK';
+      const bad = 'vmess://not-base64';
+      decodesTo(first, [
+        {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
+      ]);
+      when(() => mocks.api.decodeLinks([second, bad])).thenAnswer(
+        (_) async => [
+          [
+            {'name': 'HK', 'type': 'trojan', 'server': 'hk2.example.com'},
+          ],
+          const [],
+        ],
+      );
+      final action = container.read(profilesActionProvider.notifier);
+
+      final added = await action.addLocalNodes([first]);
+      expect(added.names, ['HK']);
+      final more = await action.addLocalNodes([second, bad]);
+      expect(more.names, ['HK-01']);
+      expect(more.skipped, 1);
+
+      final profile = container.read(profilesProvider).single;
+      expect(profile.label, '本地节点');
+      expect(action.isLocalNodesProfile(profile), isTrue);
+      final config =
+          loadYaml(await (await profile.file).readAsString()) as Map;
+      expect(
+        [for (final proxy in config['proxies'] as List) (proxy as Map)['name']],
+        ['HK', 'HK-01'],
+      );
+      expect(
+        ((config['proxy-groups'] as List).single as Map)['proxies'],
+        ['HK', 'HK-01'],
+      );
+      expect(config['rules'], ['MATCH,本地节点']);
+
+      await action.deleteLocalNode('HK');
+      expect(
+        [for (final node in await action.localNodes()) node['name']],
+        ['HK-01'],
+      );
+    });
+
+    test('picks resolve per profile and stale picks drop out', () async {
+      const link = 'vless://id@hk.example.com:443#HK';
+      decodesTo(link, [
+        {'name': 'HK', 'type': 'vless', 'server': 'hk.example.com'},
+      ]);
+      final action = container.read(profilesActionProvider.notifier);
+      await action.addLocalNodes([link]);
+      final source = container.read(profilesProvider).single;
+      final subscription = Profile.normal(label: 'sub');
+      final other = Profile.normal(label: 'other');
+      action.putProfile(subscription);
+      action.putProfile(other);
+
+      await action.setIncludedLocalNodes(subscription, {
+        ProfilesAction.includedNodeKey(source.id, 'HK'),
+        ProfilesAction.includedNodeKey(source.id, 'gone'),
+      }, 'after:香港组');
+      expect(
+        ModStore.includedGroupPositionOf(subscription.id),
+        'after:香港组',
+      );
+      expect(ModStore.includedGroupPositionOf(other.id), isNull);
+      expect(
+        [
+          for (final node in await action.includedLocalNodes(subscription.id))
+            node['name'],
+        ],
+        ['HK'],
+      );
+      expect(await action.includedLocalNodes(other.id), isEmpty);
+      expect(
+        [for (final group in await action.localNodeGroups()) group.label],
+        ['本地节点'],
+      );
+
+      await action.deleteProfile(subscription.id);
+      expect(ModStore.includedLocalNodesOf(subscription.id), isEmpty);
+      expect(ModStore.includedGroupPositionOf(subscription.id), isNull);
     });
   });
 }

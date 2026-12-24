@@ -42,6 +42,12 @@ class ProfilesAction extends _$ProfilesAction {
 
   Future<void> deleteProfile(int id) async {
     await ref.read(profilesProvider.notifier).del(id);
+    await ModStore.setLocalNodeSource(id, null);
+    await ModStore.setIncludedLocalNodes(id, const {});
+    await ModStore.setIncludedGroupPosition(id, null);
+    if (ModStore.localNodesProfileId == id) {
+      await ModStore.setLocalNodesProfileId(null);
+    }
     await clearEffect(id);
     final currentProfileId = ref.read(currentProfileIdProvider);
     if (currentProfileId == id) {
@@ -507,6 +513,368 @@ class ProfilesAction extends _$ProfilesAction {
           utf8.encode(config),
           validate: (path, _) => _core.validateConfig(path),
         );
+  }
+
+  static const localNodesLabel = '本地节点';
+
+  bool isLocalNodesProfile(Profile profile) =>
+      profile.id == ModStore.localNodesProfileId ||
+      ModStore.localNodeSources.containsKey('${profile.id}');
+
+  String? localNodeSourceUrl(Profile profile) =>
+      ModStore.localNodeSources['${profile.id}'];
+
+  Profile? get _localNodesProfile =>
+      ref.read(profilesProvider).getProfile(ModStore.localNodesProfileId);
+
+  Future<List<Map<String, dynamic>>> _readLocalNodes(Profile? profile) async {
+    if (profile == null) return const [];
+    final file = await profile.file;
+    if (!await file.exists()) return const [];
+    final config = loadPlainYaml(await file.readAsString());
+    if (config is! Map) return const [];
+    final proxies = config['proxies'];
+    if (proxies is! List) return const [];
+    return [
+      for (final proxy in proxies)
+        if (proxy is Map) Map<String, dynamic>.from(proxy),
+    ];
+  }
+
+  Future<List<Map<String, dynamic>>> localNodes([int? profileId]) =>
+      _readLocalNodes(
+        profileId == null
+            ? _localNodesProfile
+            : ref.read(profilesProvider).getProfile(profileId),
+      );
+
+  Future<Profile> _saveLocalNodes(
+    Profile profile,
+    List<Map<String, dynamic>> proxies, {
+    bool markLocal = false,
+  }) async {
+    final group = profile.label.isEmpty ? localNodesLabel : profile.label;
+    final names = [for (final proxy in proxies) proxy['name'].toString()];
+    final config = await encodeYamlTask({
+      'proxies': proxies,
+      'proxy-groups': [
+        {
+          'name': group,
+          'type': 'select',
+          'proxies': names.isEmpty ? ['DIRECT'] : names,
+        },
+      ],
+      'rules': ['MATCH,$group'],
+    });
+    final saved = await profile.saveFile(
+      utf8.encode(config),
+      validate: (path, _) => _core.validateConfig(path),
+    );
+    putProfile(saved);
+    if (markLocal) {
+      await ModStore.setLocalNodesProfileId(saved.id);
+    }
+    final currentProfileId = ref.read(currentProfileIdProvider);
+    final includedHere =
+        currentProfileId != null &&
+        ModStore.includedLocalNodesOf(
+          currentProfileId,
+        ).any((key) => key.startsWith('${saved.id}|'));
+    if (!ModStore.speedTestRunning &&
+        (saved.id == currentProfileId || includedHere)) {
+      ref
+          .read(setupActionProvider.notifier)
+          .applyProfileDebounce(silence: true);
+    }
+    return saved;
+  }
+
+  Future<({List<Map<String, dynamic>> proxies, int skipped})> _decodeNodes(
+    List<String> links,
+    Set<String> taken,
+  ) async {
+    final decoded = await _core.decodeShareLinks(links);
+    final proxies = <Map<String, dynamic>>[];
+    var skipped = 0;
+    for (final definitions in decoded) {
+      if (definitions.isEmpty) {
+        skipped++;
+        continue;
+      }
+      for (final definition in definitions) {
+        proxies.add({
+          ...definition,
+          'name': freeProxyName(linkProxyName(definition), taken),
+        });
+      }
+    }
+    return (proxies: proxies, skipped: skipped);
+  }
+
+  /// Adds the nodes [links] carry to the local nodes, creating their
+  /// profile on first use. Unreadable links are skipped and counted.
+  Future<({List<String> names, int skipped})> addLocalNodes(
+    List<String> links,
+  ) async {
+    final existing = await localNodes();
+    final taken = {
+      ...reservedCustomProxyNames,
+      localNodesLabel,
+      if (_localNodesProfile?.label.isNotEmpty == true)
+        _localNodesProfile!.label,
+      for (final proxy in existing) proxy['name'].toString(),
+    };
+    final decoded = await _decodeNodes(links, taken);
+    if (decoded.proxies.isEmpty) {
+      throw const MessageException('这些链接读不出节点，检查一下是不是完整的节点链接');
+    }
+    final profile =
+        _localNodesProfile ?? Profile.normal(label: localNodesLabel);
+    await _saveLocalNodes(profile, [
+      ...existing,
+      ...decoded.proxies,
+    ], markLocal: true);
+    return (
+      names: [for (final proxy in decoded.proxies) proxy['name'].toString()],
+      skipped: decoded.skipped,
+    );
+  }
+
+  /// Node links in [text], plain or base64 wrapped; null when [text] holds
+  /// none, which is how a Clash config is told apart.
+  List<String>? _nodeLinksIn(String rawText) {
+    final text = rawText.replaceAll('\uFEFF', '');
+    List<String> linesOf(String value) => [
+      for (final line in value.split('\n'))
+        if (line.trim().isShareLink) line.trim(),
+    ];
+    final plain = linesOf(text);
+    if (plain.isNotEmpty) return plain;
+    try {
+      final compact = text
+          .replaceAll(RegExp(r'\s'), '')
+          .replaceAll('+', '-')
+          .replaceAll('/', '_');
+      final padded = compact.padRight(
+        compact.length + (4 - compact.length % 4) % 4,
+        '=',
+      );
+      final decoded = utf8.decode(base64Url.decode(padded));
+      final links = linesOf(decoded);
+      return links.isEmpty ? null : links;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<({List<String> links, String? label})> _fetchNodeLinks(
+    String url,
+  ) async {
+    final response = await request.getFileResponseForUrl(url);
+    final text = utf8.decode(
+      decompressUnlabeled(response.data ?? Uint8List(0)),
+      allowMalformed: true,
+    );
+    final links = _nodeLinksIn(text);
+    if (links == null) {
+      throw const MessageException(
+        '这个链接里没有节点链接列表；如果是 Clash 配置文件，请用「链接」添加订阅',
+      );
+    }
+    final fileName = getFileNameForDisposition(
+      response.headers.firstValue('content-disposition'),
+    );
+    return (
+      links: links,
+      label: fileName?.replaceFirst(RegExp(r'\.(ya?ml|txt)$'), ''),
+    );
+  }
+
+  /// An airport subscription: [url] answers with node links, plain or
+  /// base64 wrapped, which become a node-only profile that can be
+  /// refreshed from the same URL. A Clash config answer is added as a
+  /// normal subscription instead.
+  Future<({int count, int skipped, bool clashConfig, String label})>
+  addNodeSubscription(String url) async {
+    final existingId = ModStore.localNodeSources.entries
+        .where((entry) => entry.value == url)
+        .map((entry) => int.tryParse(entry.key))
+        .firstOrNull;
+    final existing = ref.read(profilesProvider).getProfile(existingId);
+    if (existing != null) {
+      final refreshed = await refreshNodeSubscription(existing);
+      return (
+        count: refreshed.count,
+        skipped: refreshed.skipped,
+        clashConfig: false,
+        label: existing.realLabel,
+      );
+    }
+    try {
+      final fetched = await _fetchNodeLinks(url);
+      final label = fetched.label ?? url.webUri?.host ?? '节点订阅';
+      final decoded = await _decodeNodes(fetched.links, {
+        ...reservedCustomProxyNames,
+        label,
+      });
+      if (decoded.proxies.isEmpty) {
+        throw const MessageException('订阅里读不出可用节点');
+      }
+      final saved = await _saveLocalNodes(
+        Profile.normal(label: label),
+        decoded.proxies,
+      );
+      await ModStore.setLocalNodeSource(saved.id, url);
+      return (
+        count: decoded.proxies.length,
+        skipped: decoded.skipped,
+        clashConfig: false,
+        label: label,
+      );
+    } on MessageException catch (error) {
+      if (!error.message.contains('Clash 配置文件')) rethrow;
+      final profile = await _download(Profile.normal(url: url));
+      putProfile(profile);
+      return (
+        count: 0,
+        skipped: 0,
+        clashConfig: true,
+        label: profile.realLabel,
+      );
+    }
+  }
+
+  /// Re-fetches a node subscription; on failure the old nodes stay.
+  Future<({int count, int skipped})> refreshNodeSubscription(
+    Profile profile,
+  ) async {
+    final url = localNodeSourceUrl(profile);
+    if (url == null) {
+      throw const MessageException('这个不是节点订阅，没有来源链接可刷新');
+    }
+    final fetched = await _fetchNodeLinks(url);
+    final decoded = await _decodeNodes(fetched.links, {
+      ...reservedCustomProxyNames,
+      profile.realLabel,
+      if (profile.label.isNotEmpty) profile.label,
+    });
+    if (decoded.proxies.isEmpty) {
+      throw const MessageException('订阅里读不出可用节点，已保留原来的节点');
+    }
+    await _saveLocalNodes(profile, decoded.proxies);
+    return (count: decoded.proxies.length, skipped: decoded.skipped);
+  }
+
+  Future<void> deleteLocalNode(String name, [int? profileId]) async {
+    final profile = profileId == null
+        ? _localNodesProfile
+        : ref.read(profilesProvider).getProfile(profileId);
+    if (profile == null) return;
+    final existing = await localNodes(profile.id);
+    await _saveLocalNodes(
+      profile,
+      [
+        for (final proxy in existing)
+          if (proxy['name'].toString() != name) proxy,
+      ],
+      markLocal: profile.id == ModStore.localNodesProfileId,
+    );
+  }
+
+  /// Every separately added node, grouped by where it came from: the
+  /// local nodes first, then each node subscription.
+  Future<
+    List<
+      ({Profile profile, String label, List<Map<String, dynamic>> nodes})
+    >
+  >
+  localNodeGroups() async {
+    final groups =
+        <({Profile profile, String label, List<Map<String, dynamic>> nodes})>[];
+    for (final profile in ref.read(profilesProvider)) {
+      if (!isLocalNodesProfile(profile)) continue;
+      groups.add((
+        profile: profile,
+        label: profile.id == ModStore.localNodesProfileId
+            ? localNodesLabel
+            : profile.realLabel,
+        nodes: await _readLocalNodes(profile),
+      ));
+    }
+    groups.sort((a, b) {
+      final aLocal = a.profile.id == ModStore.localNodesProfileId;
+      final bLocal = b.profile.id == ModStore.localNodesProfileId;
+      return aLocal == bLocal ? 0 : (aLocal ? -1 : 1);
+    });
+    return groups;
+  }
+
+  static String includedNodeKey(int sourceProfileId, String name) =>
+      '$sourceProfileId|$name';
+
+  /// The nodes [profileId] picked to include, as proxy definitions.
+  /// Picks whose node was deleted or refreshed away drop out silently.
+  Future<List<Map<String, dynamic>>> includedLocalNodes(int profileId) async {
+    final picked = ModStore.includedLocalNodesOf(profileId);
+    if (picked.isEmpty) return const [];
+    return [
+      for (final group in await localNodeGroups())
+        for (final node in group.nodes)
+          if (picked.contains(
+            includedNodeKey(group.profile.id, node['name'].toString()),
+          ))
+            node,
+    ];
+  }
+
+  /// The profile's own proxy group names, in order, for picking where
+  /// the 额外节点 group sits among them.
+  Future<List<String>> profileGroupNames(Profile profile) async {
+    if (profile.type == ProfileType.custom) {
+      final groups = await ref.read(proxyGroupsProvider(profile.id).future);
+      return [for (final group in groups) group.name];
+    }
+    try {
+      final preview = await ref.read(
+        sourcePreviewProvider(profile.id).future,
+      );
+      if (preview != null && preview.proxyGroups.isNotEmpty) {
+        return [for (final group in preview.proxyGroups) group.name];
+      }
+    } catch (_) {}
+    final file = await profile.file;
+    if (!await file.exists()) return const [];
+    try {
+      final config = loadPlainYaml(await file.readAsString());
+      if (config is! Map) return const [];
+      final groups = config['proxy-groups'];
+      if (groups is! List) return const [];
+      return [
+        for (final group in groups)
+          if (group is Map && group['name'] != null)
+            group['name'].toString(),
+      ];
+    } catch (_) {
+      return const [];
+    }
+  }
+
+  Future<void> setIncludedLocalNodes(
+    Profile profile,
+    Set<String> keys, [
+    String? groupPosition,
+  ]) async {
+    await ModStore.setIncludedLocalNodes(profile.id, keys);
+    await ModStore.setIncludedGroupPosition(profile.id, groupPosition);
+    // A running speed test or exit-geo query restores the config with a
+    // forced apply when it ends, which picks the change up then.
+    if (profile.id == ref.read(currentProfileIdProvider) &&
+        !ModStore.speedTestRunning &&
+        ref.read(coreStatusProvider) == CoreStatus.connected) {
+      unawaited(
+        ref.read(setupActionProvider.notifier).applyProfile(silence: true),
+      );
+    }
   }
 
   Future<void> addProfileFormQrCode() async {

@@ -16,6 +16,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'add.dart';
 import 'edit.dart';
+import 'local_nodes.dart';
 import 'preview.dart';
 import 'resources.dart';
 
@@ -362,6 +363,10 @@ class ProfileItem extends ConsumerWidget {
       final used = info.upload + info.download;
       return '${used.traffic.show} / ${info.total.traffic.show}';
     }
+    if (profile.id == ModStore.localNodesProfileId) return '本地节点';
+    if (ModStore.localNodeSources.containsKey('${profile.id}')) {
+      return '节点订阅';
+    }
     final appLocalizations = context.appLocalizations;
     return switch (profile.type) {
       ProfileType.url => appLocalizations.remote,
@@ -437,7 +442,59 @@ class ProfileItem extends ConsumerWidget {
     final appLocalizations = context.appLocalizations;
     final isUrl = profile.type == ProfileType.url;
     final isCustom = profile.type == ProfileType.custom;
+    final isLocalNodes = ref
+        .read(profilesActionProvider.notifier)
+        .isLocalNodesProfile(profile);
     return [
+      if (isLocalNodes) ...[
+        PopupMenuItem(
+          glyph: AppGlyphs.proxies,
+          label: '管理节点',
+          onPressed: () {
+            BaseNavigator.push(
+              context,
+              LocalNodesView(
+                profileId: profile.id,
+                title: profile.realLabel,
+              ),
+            );
+          },
+        ),
+        if (ref
+                .read(profilesActionProvider.notifier)
+                .localNodeSourceUrl(profile) !=
+            null)
+          PopupMenuItem(
+            glyph: AppGlyphs.sync,
+            label: '刷新节点',
+            onPressed: () async {
+              final result = await globalState.safeRun(
+                () => ref
+                    .read(profilesActionProvider.notifier)
+                    .refreshNodeSubscription(profile),
+                silence: false,
+              );
+              if (result != null && context.mounted) {
+                dialogs.showBanner(
+                  '已刷新，共 ${result.count} 个节点'
+                  '${result.skipped > 0 ? '，跳过 ${result.skipped} 个读不出的链接' : ''}',
+                  level: BannerLevel.success,
+                );
+              }
+            },
+          ),
+      ],
+      if (!isLocalNodes)
+        PopupMenuItem(
+          glyph: AppGlyphs.proxies,
+          label: '包含本地节点',
+          onPressed: () {
+            BaseNavigator.push(
+              context,
+              IncludeLocalNodesView(profile: profile),
+            );
+          },
+        ),
       PopupMenuItem(
         glyph: AppGlyphs.edit,
         label: appLocalizations.edit,

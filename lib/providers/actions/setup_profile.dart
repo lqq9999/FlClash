@@ -16,6 +16,37 @@ import 'package:riverpod_annotation/riverpod_annotation.dart';
 /// preview was refused, which the apply then reports.
 typedef BuiltProfile = ({Recipe recipe, String? digest, ConfigCounts counts});
 
+/// A config filter regex, with Go-style inline flags such as `(?i)`
+/// folded into constructor options; null when absent or invalid.
+RegExp? _configRegex(Object? pattern) {
+  if (pattern is! String || pattern.isEmpty) return null;
+  var caseSensitive = true;
+  var multiLine = false;
+  var dotAll = false;
+  final source = pattern.replaceAllMapped(
+    RegExp(r'\(\?([ims]+)([:)])'),
+    (match) {
+      for (final flag in match.group(1)!.split('')) {
+        if (flag == 'i') caseSensitive = false;
+        if (flag == 'm') multiLine = true;
+        if (flag == 's') dotAll = true;
+      }
+      return match.group(2) == ':' ? '(?:' : '';
+    },
+  );
+  try {
+    return RegExp(
+      source,
+      caseSensitive: caseSensitive,
+      multiLine: multiLine,
+      dotAll: dotAll,
+      unicode: source.contains(r'\p{'),
+    );
+  } on FormatException {
+    return null;
+  }
+}
+
 class SetupProfileBuilder {
   SetupProfileBuilder(this._readRef, this._core);
 
@@ -55,6 +86,14 @@ class SetupProfileBuilder {
     await ModStore.ensureLoaded();
     final profileId = setupState.profileId;
     final type = setupState.profileType;
+    final included =
+        profileId == null ||
+            profileId == ModStore.localNodesProfileId ||
+            ModStore.localNodeSources.containsKey('$profileId')
+        ? const <Map<String, dynamic>>[]
+        : await _ref
+              .read(profilesActionProvider.notifier)
+              .includedLocalNodes(profileId);
     final source = profileId != null && type != ProfileType.custom
         ? await sourceRecipeOf(
             profileId: profileId,
@@ -64,9 +103,9 @@ class SetupProfileBuilder {
                 setupState.script?.id ??
                 _ref.read(profileProvider(profileId))?.scriptId,
           )
-        : Recipe(source: await _writeSource(setupState));
+        : Recipe(source: await _writeSource(setupState, included));
     final effectiveSource = profileId != null && type != ProfileType.custom
-        ? await _withModWrapper(source, profileId)
+        ? await _withModWrapper(source, profileId, included)
         : source;
     return effectiveSource.withPatch(
       recipePatchOf(
@@ -91,9 +130,17 @@ class SetupProfileBuilder {
   }
 
   /// Mod rewrites ride a generated wrapper script: the user's own script
-  /// runs first, then chain dialers are set by proxy name and
-  /// url-test/fallback groups get the picked delay test URL as url.
-  Future<Recipe> _withModWrapper(Recipe source, int profileId) async {
+  /// runs first, then the local nodes this profile picked are injected
+  /// under a select group of their own (also offered inside every select
+  /// group the profile already has, and appended to any group whose
+  /// filter regex matches the node's original name), chain dialers are
+  /// set by proxy name and url-test/fallback groups get the picked
+  /// delay test URL as url.
+  Future<Recipe> _withModWrapper(
+    Recipe source,
+    int profileId,
+    List<Map<String, dynamic>> included,
+  ) async {
     final dialers = ModStore.chainDialersOfProfile(profileId);
     final healthUrl = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
     final userScript = source.script == null
@@ -104,6 +151,91 @@ class SetupProfileBuilder {
       ..writeln(
         '  if (__modUserMain) { var __r = __modUserMain(config); '
         'if (__r) config = __r; }',
+      )
+      ..writeln('  var __included = ${json.encode(included)};')
+      ..writeln(
+        '  var __position = '
+        '${json.encode(ModStore.includedGroupPositionOf(profileId))};',
+      )
+      ..writeln(
+        '  if (__included.length && config) {'
+        ' if (!Array.isArray(config.proxies)) config.proxies = [];'
+        ' if (!Array.isArray(config["proxy-groups"]))'
+        ' config["proxy-groups"] = [];'
+        ' var __taken = {DIRECT: 1, REJECT: 1, "REJECT-DROP": 1,'
+        ' COMPATIBLE: 1, PASS: 1, "PASS-RULE": 1, GLOBAL: 1};'
+        ' config.proxies.forEach(function (p) {'
+        ' if (p && p.name) __taken[p.name] = 1; });'
+        ' config["proxy-groups"].forEach(function (g) {'
+        ' if (g && g.name) __taken[g.name] = 1; });'
+        ' var __free = function (base) {'
+        ' if (!__taken[base]) { __taken[base] = 1; return base; }'
+        ' var name = base + "（额外）";'
+        ' for (var n = 2; __taken[name]; n++)'
+        ' name = base + "（额外" + n + "）";'
+        ' __taken[name] = 1; return name; };'
+        ' var __names = [];'
+        ' var __pairs = [];'
+        ' __included.forEach(function (node) {'
+        ' var p = {};'
+        ' for (var k in node) p[k] = node[k];'
+        ' delete p["dialer-proxy"];'
+        ' var __orig = String(p.name);'
+        ' p.name = __free(__orig);'
+        ' __names.push(p.name);'
+        ' __pairs.push({orig: __orig, name: p.name,'
+        ' type: String(p.type || "")});'
+        ' config.proxies.push(p); });'
+        ' var __regex = function (pattern) {'
+        ' if (typeof pattern !== "string" || !pattern) return null;'
+        ' var flags = "";'
+        ' var src = pattern.replace(/\\(\\?([ims]+)([:)])/g,'
+        ' function (m, f, end) {'
+        ' for (var i = 0; i < f.length; i++)'
+        ' if (flags.indexOf(f[i]) < 0) flags += f[i];'
+        ' return end === ":" ? "(?:" : ""; });'
+        ' if (src.indexOf("\\\\p{") >= 0 && flags.indexOf("u") < 0)'
+        ' flags += "u";'
+        ' try { return new RegExp(src, flags); }'
+        ' catch (e) { return null; } };'
+        ' config["proxy-groups"].forEach(function (g) {'
+        ' if (!g || !g.filter) return;'
+        ' var filter = __regex(g.filter);'
+        ' if (!filter) return;'
+        ' var exclude = __regex(g["exclude-filter"]);'
+        ' var excludeType = __regex(g["exclude-type"]);'
+        ' if (!Array.isArray(g.proxies)) g.proxies = [];'
+        ' __pairs.forEach(function (pair) {'
+        ' try {'
+        ' if (!filter.test(pair.orig)) return;'
+        ' if (exclude && exclude.test(pair.orig)) return;'
+        ' if (excludeType && excludeType.test(pair.type)) return;'
+        ' } catch (e) { return; }'
+        ' if (g.proxies.indexOf(pair.name) < 0)'
+        ' g.proxies.push(pair.name);'
+        ' });'
+        ' });'
+        ' var __group = __free("额外节点");'
+        ' var __selects = config["proxy-groups"].filter(function (g) {'
+        ' return g && g.type === "select"; });'
+        ' var __extra = {name: __group, type: "select",'
+        ' proxies: __names};'
+        ' var __at = -1;'
+        ' if (__position === "first") __at = 0;'
+        ' else if (typeof __position === "string" &&'
+        ' __position.indexOf("after:") === 0) {'
+        ' var __anchor = __position.slice(6);'
+        ' for (var i = 0; i < config["proxy-groups"].length; i++)'
+        ' if (config["proxy-groups"][i] &&'
+        ' config["proxy-groups"][i].name === __anchor) {'
+        ' __at = i + 1; break; } }'
+        ' if (__at >= 0) config["proxy-groups"].splice(__at, 0, __extra);'
+        ' else config["proxy-groups"].push(__extra);'
+        ' __selects.forEach(function (g) {'
+        ' if (!Array.isArray(g.proxies)) g.proxies = [];'
+        ' if (g.proxies.indexOf(__group) < 0) g.proxies.push(__group);'
+        ' });'
+        ' }',
       )
       ..writeln('  var __dialers = ${json.encode(dialers)};')
       ..writeln(
@@ -150,27 +282,108 @@ class SetupProfileBuilder {
 
   /// A custom profile's proxies, groups and rules, or nothing without a
   /// profile, as the trusted source of its recipe.
-  Future<String> _writeSource(SetupState setupState) async {
+  Future<String> _writeSource(
+    SetupState setupState,
+    List<Map<String, dynamic>> included,
+  ) async {
     final path = await appPath.getProfileSourcePath(
       setupState.profileId?.toString() ?? emptySourceName,
     );
     final injected = await _resolveInjectedProviders(setupState);
+    final proxies = appProxiesPayload(
+      setupState.appProxies,
+      dialers: setupState.proxyDialers,
+      groups: setupState.proxyGroups,
+    );
+    final groups = <Map<String, dynamic>>[
+      for (final group in setupState.proxyGroups)
+        {
+          ...group.definition,
+          if (group.type == GroupType.URLTest ||
+              group.type == GroupType.Fallback)
+            'url': delayTestUrlOptionById(ModStore.delayTestUrlId).url,
+        },
+    ];
+    if (included.isNotEmpty) {
+      final taken = <String>{
+        'DIRECT',
+        'REJECT',
+        'REJECT-DROP',
+        'COMPATIBLE',
+        'PASS',
+        'PASS-RULE',
+        'GLOBAL',
+        for (final proxy in proxies) proxy['name'].toString(),
+        for (final group in groups) group['name'].toString(),
+      };
+      String free(String base) {
+        if (taken.add(base)) return base;
+        var name = '$base（额外）';
+        for (var n = 2; !taken.add(name); n++) {
+          name = '$base（额外$n）';
+        }
+        return name;
+      }
+
+      final dialers = ModStore.chainDialersOfProfile(setupState.profileId);
+      final names = <String>[];
+      final pairs = <({String orig, String name, String type})>[];
+      for (final node in included) {
+        final orig = node['name'].toString();
+        final name = free(orig);
+        names.add(name);
+        pairs.add((orig: orig, name: name, type: '${node['type'] ?? ''}'));
+        final proxy = {...node, 'name': name}..remove('dialer-proxy');
+        if (dialers[name] != null) proxy['dialer-proxy'] = dialers[name];
+        proxies.add(proxy);
+      }
+      for (final group in groups) {
+        final filter = _configRegex(group['filter']);
+        if (filter == null) continue;
+        final exclude = _configRegex(group['exclude-filter']);
+        final excludeType = _configRegex(group['exclude-type']);
+        final members = group['proxies'];
+        final list = <dynamic>[if (members is List) ...members];
+        for (final pair in pairs) {
+          if (!filter.hasMatch(pair.orig)) continue;
+          if (exclude?.hasMatch(pair.orig) ?? false) continue;
+          if (excludeType?.hasMatch(pair.type) ?? false) continue;
+          if (!list.contains(pair.name)) list.add(pair.name);
+        }
+        group['proxies'] = list;
+      }
+      final groupName = free('额外节点');
+      for (final group in groups) {
+        if (group['type'] != 'select') continue;
+        final members = group['proxies'];
+        group['proxies'] = [
+          if (members is List) ...members,
+          if (members is! List || !members.contains(groupName)) groupName,
+        ];
+      }
+      final extra = {'name': groupName, 'type': 'select', 'proxies': names};
+      final position = ModStore.includedGroupPositionOf(
+        setupState.profileId,
+      );
+      var at = -1;
+      if (position == 'first') {
+        at = 0;
+      } else if (position != null && position.startsWith('after:')) {
+        final anchor = position.substring(6);
+        final index = groups.indexWhere(
+          (group) => group['name'].toString() == anchor,
+        );
+        if (index >= 0) at = index + 1;
+      }
+      if (at >= 0) {
+        groups.insert(at, extra);
+      } else {
+        groups.add(extra);
+      }
+    }
     final text = await encodeYamlTask({
-      'proxies': appProxiesPayload(
-        setupState.appProxies,
-        dialers: setupState.proxyDialers,
-        groups: setupState.proxyGroups,
-      ),
-      if (setupState.proxyGroups.isNotEmpty)
-        'proxy-groups': [
-          for (final group in setupState.proxyGroups)
-            {
-              ...group.definition,
-              if (group.type == GroupType.URLTest ||
-                  group.type == GroupType.Fallback)
-                'url': delayTestUrlOptionById(ModStore.delayTestUrlId).url,
-            },
-        ],
+      'proxies': proxies,
+      if (groups.isNotEmpty) 'proxy-groups': groups,
       'rules': [for (final rule in setupState.rules) rule.rawValue],
       if (injected.proxies.isNotEmpty) 'proxy-providers': injected.proxies,
       if (injected.rules.isNotEmpty) 'rule-providers': injected.rules,

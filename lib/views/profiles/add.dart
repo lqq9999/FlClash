@@ -6,6 +6,7 @@ import 'package:fl_clash/pages/scan.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/profiles/custom/custom.dart';
+import 'package:fl_clash/views/profiles/local_nodes.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -108,6 +109,13 @@ class AddProfileMenu extends ConsumerWidget {
     }
   }
 
+  Future<void> _toAddLocalNode(BuildContext context, WidgetRef ref) async {
+    final message = await showAddLocalNodeDialog(context, ref);
+    if (message != null && context.mounted) {
+      dialogs.showBanner(message, level: BannerLevel.success);
+    }
+  }
+
   void _toAddCustom(BuildContext context, WidgetRef ref) {
     final profileId = ref
         .read(profilesActionProvider.notifier)
@@ -148,6 +156,11 @@ class AddProfileMenu extends ConsumerWidget {
               label: appLocalizations.sendFromPhone,
               onPressed: () => _toSendFromPhone(ref),
             ),
+          PopupMenuItem(
+            glyph: AppGlyphs.proxies,
+            label: '添加单节点',
+            onPressed: () => _toAddLocalNode(context, ref),
+          ),
           PopupMenuItem(
             section: const PopupMenuSection(),
             glyph: AppGlyphs.customize,

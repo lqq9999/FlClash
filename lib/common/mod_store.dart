@@ -250,6 +250,115 @@ class ModStore {
     await _prefs?.setString('mod_delay_test_url', id);
   }
 
+  // --- Profile holding the manually added single nodes. ---
+  static int? get localNodesProfileId =>
+      _prefs?.getInt('mod_local_nodes_profile_id');
+
+  static Future<void> setLocalNodesProfileId(int? id) async {
+    await ensureLoaded();
+    if (id == null) {
+      await _prefs?.remove('mod_local_nodes_profile_id');
+    } else {
+      await _prefs?.setInt('mod_local_nodes_profile_id', id);
+    }
+  }
+
+  // --- Source URL of a node subscription profile, by profile id. ---
+  static Map<String, String> get localNodeSources {
+    final raw = _prefs?.getString('mod_local_node_sources');
+    if (raw == null) return {};
+    try {
+      return Map<String, String>.from(json.decode(raw) as Map);
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Future<void> setLocalNodeSource(int profileId, String? url) async {
+    await ensureLoaded();
+    final sources = localNodeSources;
+    if (url == null) {
+      sources.remove('$profileId');
+    } else {
+      sources['$profileId'] = url;
+    }
+    await _prefs?.setString('mod_local_node_sources', json.encode(sources));
+  }
+
+  // --- Local nodes a profile includes: profile id -> ["sourceId|name"]. ---
+  static Map<String, List<String>> get includedLocalNodes {
+    final raw = _prefs?.getString('mod_included_local_nodes');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: [
+            for (final value in entry.value as List) value.toString(),
+          ],
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Set<String> includedLocalNodesOf(int? profileId) {
+    if (profileId == null) return {};
+    return {...?includedLocalNodes['$profileId']};
+  }
+
+  static Future<void> setIncludedLocalNodes(
+    int profileId,
+    Set<String> keys,
+  ) async {
+    await ensureLoaded();
+    final map = includedLocalNodes;
+    if (keys.isEmpty) {
+      map.remove('$profileId');
+    } else {
+      map['$profileId'] = keys.toList()..sort();
+    }
+    await _prefs?.setString('mod_included_local_nodes', json.encode(map));
+  }
+
+  // --- Where the 额外节点 group sits, per profile: null = last (the
+  // default), 'first', or 'after:<group name>'. ---
+  static String? includedGroupPositionOf(int? profileId) {
+    if (profileId == null) return null;
+    final raw = _prefs?.getString('mod_included_group_position');
+    if (raw == null) return null;
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      final value = decoded['$profileId'];
+      return value is String && value.isNotEmpty ? value : null;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  static Future<void> setIncludedGroupPosition(
+    int profileId,
+    String? position,
+  ) async {
+    await ensureLoaded();
+    final raw = _prefs?.getString('mod_included_group_position');
+    final map = <String, String>{};
+    if (raw != null) {
+      try {
+        map.addAll(Map<String, String>.from(json.decode(raw) as Map));
+      } catch (_) {}
+    }
+    if (position == null || position.isEmpty) {
+      map.remove('$profileId');
+    } else {
+      map['$profileId'] = position;
+    }
+    await _prefs?.setString(
+      'mod_included_group_position',
+      json.encode(map),
+    );
+  }
+
   // --- Speed test source id; defaults to Google, which CF nodes reach. ---
   static String get speedTestSourceId =>
       _prefs?.getString('mod_speed_test_source') ?? 'google152';
