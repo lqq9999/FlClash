@@ -89,7 +89,7 @@ class SpeedTestResult {
   final String? failure;
 }
 
-String _failureReason(Object error) {
+String probeFailureReason(Object error) {
   final message = error.toString();
   if (error is TimeoutException || message.contains('timed out')) {
     return '连接超时';
@@ -99,7 +99,7 @@ String _failureReason(Object error) {
   if (message.contains('Failed host lookup')) return '域名解析失败';
   if (message.contains('Connection closed')) return '连接被关闭';
   if (error is HandshakeException) return 'TLS 握手失败';
-  if (error is SocketException) return '连不上测速服务器';
+  if (error is SocketException) return '连不上服务器';
   return '下载失败（${error.runtimeType}）';
 }
 
@@ -176,7 +176,9 @@ Future<SpeedTestResult> downloadSpeedMbps(
     if (overall.elapsed >= speedTestTimeout) {
       return const SpeedTestResult.failed('连接超时（没收到数据）');
     }
-    if (error != null) return SpeedTestResult.failed(_failureReason(error));
+    if (error != null) {
+      return SpeedTestResult.failed(probeFailureReason(error));
+    }
     return const SpeedTestResult.failed('没收到数据');
   }
 

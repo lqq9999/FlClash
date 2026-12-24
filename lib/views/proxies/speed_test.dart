@@ -156,6 +156,10 @@ Future<void> speedTestCurrentGroup(
     await _showProgressDialog(active);
     return;
   }
+  if (ModStore.speedTestRunning) {
+    dialogs.showBanner('正在查落地区域，查完再测速', level: BannerLevel.warning);
+    return;
+  }
   if (!_coreReady(ref)) return;
   final groups = ref.read(groupsProvider);
   final groupName = ref.read(
@@ -218,6 +222,10 @@ Future<void> speedTestSingle(
   final active = _activeSession;
   if (active != null) {
     await _showProgressDialog(active);
+    return;
+  }
+  if (ModStore.speedTestRunning) {
+    dialogs.showBanner('正在查落地区域，查完再测速', level: BannerLevel.warning);
     return;
   }
   if (!_coreReady(ref)) return;

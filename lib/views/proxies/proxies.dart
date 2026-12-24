@@ -119,7 +119,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         ),
       _optionsMenuItem(
         glyph: AppGlyphs.bolt,
-        label: '自动测速间隔（本订阅）',
+        label: '自动测延迟间隔（本订阅）',
         options: const [0, 30, 60, 300, 600, 1800],
         value: ModStore.autoTestIntervalSeconds(
           ref.watch(currentProfileIdProvider),
@@ -158,9 +158,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         value: speedTestSourceById(ModStore.speedTestSourceId).id,
         textOf: (id) => speedTestSourceById(id).name,
         note:
-            '说明：CF 节点推荐 Google / Firefox；\n'
-            'CacheFly、Hetzner、Cloudflare 经 CF 节点\n'
-            '会 TLS 握手失败，测不出速度',
+            'CF 节点推荐 Google/Firefox\n'
+            '其他三源经 CF 节点测不出速度',
         onSelected: (id) async {
           await ModStore.setSpeedTestSourceId(id);
           ref.read(speedTestSourceVersionProvider.notifier).bump();
@@ -179,6 +178,8 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           version.bump();
         },
       ),
+      const PopupMenuItem(label: '明显更好才切换'),
+      const PopupMenuItem(label: '每组冷却 10 分钟'),
       PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
@@ -334,7 +335,11 @@ PopupMenuItem _optionsMenuItem<T>({
           onPressed: () => onSelected(option),
         ),
       if (note != null)
-        PopupMenuItem(label: note, section: const PopupMenuSection()),
+        for (final (index, line) in note.split('\n').indexed)
+          PopupMenuItem(
+            label: line,
+            section: index == 0 ? const PopupMenuSection() : null,
+          ),
     ],
   );
 }

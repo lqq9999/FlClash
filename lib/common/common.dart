@@ -11,6 +11,7 @@ export 'dav_client.dart';
 export 'datetime.dart';
 export 'dialog.dart';
 export 'exception.dart';
+export 'exit_geo.dart';
 export 'file.dart';
 export 'fixed.dart';
 export 'function.dart';

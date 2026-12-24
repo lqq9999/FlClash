@@ -12,6 +12,7 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'exit_geo.dart';
 import 'speed_test.dart';
 
 void selectGroupProxy(
@@ -246,6 +247,11 @@ class ProxyCard extends ConsumerWidget {
           label: '速度测速',
           onPressed: () => speedTestSingle(context, ref, proxy),
         ),
+      if (_speedEligible)
+        PopupMenuItem(
+          label: '查看落地区域',
+          onPressed: () => showExitGeo(context, ref, proxy),
+        ),
     ];
   }
 
@@ -277,7 +283,7 @@ class ProxyCard extends ConsumerWidget {
                     Flexible(
                       child: _ProxyDesc(proxy: proxy, style: typeStyle),
                     ),
-                    _SpeedText(proxy: proxy),
+                    _SpeedText(proxy: proxy, groupName: groupName),
                   ],
                 ),
               ),
@@ -312,7 +318,7 @@ class ProxyCard extends ConsumerWidget {
                     },
                   ),
                 ),
-                _SpeedText(proxy: proxy),
+                _SpeedText(proxy: proxy, groupName: groupName),
                 delayText,
               ],
             ),
@@ -410,9 +416,10 @@ class _ProxyDesc extends ConsumerWidget {
 }
 
 class _SpeedText extends ConsumerWidget {
-  const _SpeedText({required this.proxy});
+  const _SpeedText({required this.proxy, required this.groupName});
 
   final Proxy proxy;
+  final String groupName;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -440,15 +447,24 @@ class _SpeedText extends ConsumerWidget {
     final stale =
         DateTime.now().millisecondsSinceEpoch - testedAt >
         const Duration(days: 7).inMilliseconds;
+    // speedVersion above rebuilds this on every new result, so a plain
+    // read of the group members is fresh enough for the maximum.
+    var groupMaxSpeed = 0.0;
+    for (final member
+        in ref.read(groupsProvider).getGroup(groupName)?.all ??
+            const <Proxy>[]) {
+      final memberSpeed = ModStore.speedOf(profileId, member.name) ?? 0;
+      if (memberSpeed > groupMaxSpeed) groupMaxSpeed = memberSpeed;
+    }
+    final tierColor = context.colorScheme.speedColor(speed, groupMaxSpeed);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Text(
         speed > 0 ? '${speed.toStringAsFixed(1)}MB/s' : '—',
         maxLines: 1,
         style: AppTextStyle.footnote.of(context).copyWith(
-          color: context.colorScheme.onSurfaceVariant.withValues(
-            alpha: stale ? 0.45 : 1,
-          ),
+          color: (tierColor ?? context.colorScheme.onSurfaceVariant)
+              .withValues(alpha: stale ? 0.45 : 1),
         ),
       ),
     );
