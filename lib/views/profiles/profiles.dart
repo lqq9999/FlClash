@@ -268,7 +268,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
         key: ValueKey(profile.id),
         profile: profile,
         groupValue: widget.currentProfileId,
-        picker: widget.picker,
+        inPicker: widget.picker,
         onChanged: (profileId) {
           ref.read(currentProfileIdProvider.notifier).value = profileId;
         },
@@ -324,14 +324,14 @@ class ProfileItem extends ConsumerWidget {
   final Profile profile;
   final int? groupValue;
   final void Function(int? value) onChanged;
-  final bool picker;
+  final bool inPicker;
 
   const ProfileItem({
     super.key,
     required this.profile,
     required this.groupValue,
     required this.onChanged,
-    this.picker = false,
+    this.inPicker = false,
   });
 
   Future<void> _handleDeleteProfile(BuildContext context, WidgetRef ref) async {
@@ -595,7 +595,7 @@ class ProfileItem extends ConsumerWidget {
     final subscriptionInfo = _subscriptionInfo;
     final isLocalNodes = ModStore.isLocalNodesProfileId(profile.id);
     final isSelected = profile.id == groupValue && !isLocalNodes;
-    final opensLocalNodes = !picker && isLocalNodes;
+    final opensLocalNodes = !inPicker && isLocalNodes;
     return ContextMenuRegion(
       menuBuilder: isUpdating ? null : (context) => _menuItems(context, ref),
       child: Card(
