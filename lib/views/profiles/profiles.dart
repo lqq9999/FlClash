@@ -200,21 +200,64 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
     minItemWidth: profileItemMinWidth.ap(context),
   );
 
+  /// Config files first, extra nodes after; one flat group when either side
+  /// is empty, so a page without extra nodes looks as it always did.
+  List<List<Profile>> get _groups {
+    final normal = <Profile>[];
+    final extra = <Profile>[];
+    for (final profile in widget.profiles) {
+      (ModStore.isLocalNodesProfileId(profile.id) ? extra : normal).add(
+        profile,
+      );
+    }
+    if (normal.isEmpty || extra.isEmpty) {
+      return [widget.profiles];
+    }
+    return [normal, extra];
+  }
+
+  double get _headerHeight =>
+      globalState.measure.textHeight(AppTextStyle.headline) + listHeaderGap;
+
+  double _groupExtent(List<Profile> group, double width, {required bool lead}) {
+    final rows = (group.length / _columnsFor(width)).ceil();
+    var extent =
+        rows * _profileItemHeight + math.max(0, rows - 1) * widget.spacing;
+    if (_groups.length > 1) {
+      extent += _headerHeight + (lead ? 0 : listSectionGap);
+    }
+    return extent;
+  }
+
   double? _revealOffset({
     required double width,
     required double viewport,
     required double pixels,
     required double maxScrollExtent,
   }) {
-    final index = widget.profiles.indexWhere(
-      (profile) => profile.id == widget.currentProfileId,
-    );
-    if (index == -1) {
+    final groups = _groups;
+    var topOffset = 0.0;
+    var found = false;
+    for (final (groupIndex, group) in groups.indexed) {
+      final index = group.indexWhere(
+        (profile) => profile.id == widget.currentProfileId,
+      );
+      if (index == -1) {
+        topOffset += _groupExtent(group, width, lead: groupIndex == 0);
+        continue;
+      }
+      if (groups.length > 1) {
+        topOffset += _headerHeight + (groupIndex == 0 ? 0 : listSectionGap);
+      }
+      final row = index ~/ _columnsFor(width);
+      topOffset += row * (_profileItemHeight + widget.spacing);
+      found = true;
+      break;
+    }
+    if (!found) {
       return null;
     }
     final height = _profileItemHeight;
-    final row = index ~/ _columnsFor(width);
-    final topOffset = row * (height + widget.spacing);
     final atBottom = topOffset + _padding.vertical + height - viewport;
     if (pixels >= atBottom && pixels <= topOffset) {
       return null;
@@ -228,11 +271,13 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
     if (!_revealed) {
       return 0;
     }
-    final rows = (widget.profiles.length / _columnsFor(size.width)).ceil();
     final extent =
         _padding.vertical +
-        rows * _profileItemHeight +
-        math.max(0, rows - 1) * widget.spacing;
+        _groups.indexed.fold(
+          0.0,
+          (sum, entry) =>
+              sum + _groupExtent(entry.$2, size.width, lead: entry.$1 == 0),
+        );
     return _revealOffset(
           width: size.width,
           viewport: size.height,
@@ -262,18 +307,29 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
   @override
   Widget build(BuildContext context) {
     final profiles = widget.profiles;
-    final children = SliverChildBuilderDelegate((context, index) {
-      final profile = profiles[index];
-      return ProfileItem(
-        key: ValueKey(profile.id),
-        profile: profile,
-        groupValue: widget.currentProfileId,
-        inPicker: widget.picker,
-        onChanged: (profileId) {
-          ref.read(currentProfileIdProvider.notifier).value = profileId;
-        },
+    SliverGrid sectionGrid(List<Profile> items, double width) {
+      return SliverGrid(
+        gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
+          crossAxisCount: _columnsFor(width),
+          mainAxisSpacing: widget.spacing,
+          crossAxisSpacing: widget.spacing,
+          mainAxisExtent: _profileItemHeight,
+        ),
+        delegate: SliverChildBuilderDelegate((context, index) {
+          final profile = items[index];
+          return ProfileItem(
+            key: ValueKey(profile.id),
+            profile: profile,
+            groupValue: widget.currentProfileId,
+            inPicker: widget.picker,
+            onChanged: (profileId) {
+              ref.read(currentProfileIdProvider.notifier).value = profileId;
+            },
+          );
+        }, childCount: items.length),
       );
-    }, childCount: profiles.length);
+    }
+
     final grid = WidthBuilder(
       builder: (_, width) => ArrivalCacheExtentBuilder(
         builder: (cacheExtent) => RefreshScrollView(
@@ -288,15 +344,26 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
           padding: _padding,
           scrollCacheExtent: cacheExtent,
           semanticChildCount: profiles.length,
-          sliver: SliverGrid(
-            gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
-              crossAxisCount: _columnsFor(width),
-              mainAxisSpacing: widget.spacing,
-              crossAxisSpacing: widget.spacing,
-              mainAxisExtent: _profileItemHeight,
-            ),
-            delegate: children,
-          ),
+          sliver: _groups.length == 1
+              ? sectionGrid(profiles, width)
+              : SliverMainAxisGroup(
+                  slivers: [
+                    SliverToBoxAdapter(
+                      child: ListHeader(
+                        title: '配置文件',
+                        padding: EdgeInsets.fromLTRB(
+                          context.listInsets.leading,
+                          0,
+                          context.listInsets.leading,
+                          listHeaderGap,
+                        ),
+                      ),
+                    ),
+                    sectionGrid(_groups[0], width),
+                    const SliverToBoxAdapter(child: ListHeader(title: '额外节点')),
+                    sectionGrid(_groups[1], width),
+                  ],
+                ),
         ),
       ),
     );

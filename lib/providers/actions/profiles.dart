@@ -741,17 +741,20 @@ class ProfilesAction extends _$ProfilesAction {
     return (count: nodes.proxies.length, skipped: nodes.skipped);
   }
 
-  Future<void> deleteLocalNode(String name, [int? profileId]) async {
+  Future<void> deleteLocalNode(String name, [int? profileId]) =>
+      deleteLocalNodes({name}, profileId);
+
+  Future<void> deleteLocalNodes(Set<String> names, [int? profileId]) async {
     final profile = profileId == null
         ? _localNodesProfile
         : ref.read(profilesProvider).getProfile(profileId);
-    if (profile == null) return;
+    if (profile == null || names.isEmpty) return;
     final existing = await localNodes(profile.id);
     await _saveLocalNodes(
       profile,
       [
         for (final proxy in existing)
-          if (proxy['name'].toString() != name) proxy,
+          if (!names.contains(proxy['name'].toString())) proxy,
       ],
       markLocal: profile.id == ModStore.localNodesProfileId,
     );

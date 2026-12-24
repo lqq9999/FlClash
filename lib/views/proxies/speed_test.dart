@@ -102,10 +102,23 @@ Future<void> _openProgressDialog(_SpeedSession session) async {
             title: '速度测速',
             trailing: ValueListenableBuilder<bool>(
               valueListenable: session.stopping,
-              builder: (context, isStopping, _) => TextButton(
-                onPressed: isStopping ? null : session.requestStop,
-                child: Text(isStopping ? '正在停止…' : '停止'),
-              ),
+              builder: (context, isStopping, _) {
+                final colorScheme = context.colorScheme;
+                return FilledButton(
+                  onPressed: isStopping ? null : session.requestStop,
+                  style: ButtonStyle.from(
+                    backgroundColor: colorScheme.errorFill,
+                    foregroundColor: colorScheme.onErrorFill,
+                    disabledBackgroundColor: colorScheme.onSurface.opacity12,
+                    disabledForegroundColor: colorScheme.onSurface.opacity38,
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    minimumSize: const Size(64, 36),
+                    tapTargetSize: TapTargetSize.shrinkWrap,
+                    shape: AppShape.full,
+                  ),
+                  child: Text(isStopping ? '正在停止…' : '停止'),
+                );
+              },
             ),
             child: ValueListenableBuilder<String>(
               valueListenable: session.progress,

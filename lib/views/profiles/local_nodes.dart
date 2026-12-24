@@ -137,6 +137,8 @@ class LocalNodesView extends ConsumerStatefulWidget {
 
 class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   List<Map<String, dynamic>>? _nodes;
+  var _selecting = false;
+  final _selected = <String>{};
 
   @override
   void initState() {
@@ -227,18 +229,107 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
     await _reload();
   }
 
+  void _toggleSelected(String name) {
+    setState(() {
+      if (!_selected.remove(name)) {
+        _selected.add(name);
+      }
+    });
+  }
+
+  Future<void> _handleDeleteSelected() async {
+    final count = _selected.length;
+    if (count == 0) return;
+    final res = await dialogs.showMessage(
+      title: '删除节点',
+      message: TextSpan(text: '确定删除已选的 $count 个节点吗？删了不能恢复。'),
+      destructive: true,
+      confirmText: context.appLocalizations.delete,
+    );
+    if (!mounted || res != true) {
+      return;
+    }
+    await globalState.safeRun(
+      () => ref
+          .read(profilesActionProvider.notifier)
+          .deleteLocalNodes({..._selected}, widget.profileId),
+      silence: false,
+    );
+    if (!mounted) return;
+    setState(() {
+      _selecting = false;
+      _selected.clear();
+    });
+    await _reload();
+  }
+
+  Widget _selectionHeader(
+    BuildContext context,
+    List<Map<String, dynamic>> nodes,
+  ) {
+    final allSelected = nodes.every(
+      (node) => _selected.contains(node['name'].toString()),
+    );
+    final colorScheme = context.colorScheme;
+    return Padding(
+      padding: context.listInsets.page(top: 8, bottom: 8),
+      child: Row(
+        children: [
+          TextButton(
+            onPressed: () => setState(() {
+              if (allSelected) {
+                _selected.clear();
+              } else {
+                _selected.addAll([
+                  for (final node in nodes) node['name'].toString(),
+                ]);
+              }
+            }),
+            child: Text(allSelected ? '全不选' : '全选'),
+          ),
+          const Spacer(),
+          FilledButton(
+            onPressed: _selected.isEmpty ? null : _handleDeleteSelected,
+            style: ButtonStyle.from(
+              backgroundColor: colorScheme.errorFill,
+              foregroundColor: colorScheme.onErrorFill,
+              disabledBackgroundColor: colorScheme.onSurface.opacity12,
+              disabledForegroundColor: colorScheme.onSurface.opacity38,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              minimumSize: const Size(64, 36),
+              tapTargetSize: TapTargetSize.shrinkWrap,
+              shape: AppShape.full,
+            ),
+            child: Text('删除（已选 ${_selected.length} 个）'),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final nodes = _nodes;
     return Scaffold(
       title: widget.title,
       actions: [
+        if (nodes != null && nodes.isNotEmpty)
+          TextButton(
+            onPressed: () => setState(() {
+              _selecting = !_selecting;
+              _selected.clear();
+            }),
+            child: Text(_selecting ? '取消' : '多选'),
+          ),
         IconButton(
           tooltip: '添加节点/订阅',
           onPressed: _handleAdd,
           icon: const GlyphIcon(AppGlyphs.addCircle),
         ),
       ],
+      header: _selecting && nodes != null && nodes.isNotEmpty
+          ? _selectionHeader(context, nodes)
+          : null,
       body: nodes == null
           ? const SizedBox.shrink()
           : nodes.isEmpty
@@ -267,22 +358,33 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        IconButton(
-                          tooltip: context.appLocalizations.edit,
-                          onPressed: () => _handleEdit(node),
-                          icon: const GlyphIcon(AppGlyphs.edit),
-                        ),
-                        IconButton(
-                          tooltip: context.appLocalizations.delete,
-                          onPressed: () => _handleDelete(node),
-                          icon: const GlyphIcon(AppGlyphs.delete),
-                        ),
-                      ],
-                    ),
-                    onPressed: () => _handleEdit(node),
+                    trailing: _selecting
+                        ? Checkbox(
+                            value: _selected.contains(
+                              node['name'].toString(),
+                            ),
+                            isCircle: true,
+                            onChanged: (_) =>
+                                _toggleSelected(node['name'].toString()),
+                          )
+                        : Row(
+                            mainAxisSize: MainAxisSize.min,
+                            children: [
+                              IconButton(
+                                tooltip: context.appLocalizations.edit,
+                                onPressed: () => _handleEdit(node),
+                                icon: const GlyphIcon(AppGlyphs.edit),
+                              ),
+                              IconButton(
+                                tooltip: context.appLocalizations.delete,
+                                onPressed: () => _handleDelete(node),
+                                icon: const GlyphIcon(AppGlyphs.delete),
+                              ),
+                            ],
+                          ),
+                    onPressed: _selecting
+                        ? () => _toggleSelected(node['name'].toString())
+                        : () => _handleEdit(node),
                   ),
               ],
             ),
