@@ -33,6 +33,7 @@ export 'lock.dart';
 export 'mixin.dart';
 export 'mod_store.dart';
 export 'network.dart';
+export 'node_extract.dart';
 export 'num.dart';
 export 'package.dart';
 export 'path.dart';

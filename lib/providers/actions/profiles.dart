@@ -640,34 +640,7 @@ class ProfilesAction extends _$ProfilesAction {
     );
   }
 
-  /// Node links in [text], plain or base64 wrapped; null when [text] holds
-  /// none, which is how a Clash config is told apart.
-  List<String>? _nodeLinksIn(String rawText) {
-    final text = rawText.replaceAll('\uFEFF', '');
-    List<String> linesOf(String value) => [
-      for (final line in value.split('\n'))
-        if (line.trim().isShareLink) line.trim(),
-    ];
-    final plain = linesOf(text);
-    if (plain.isNotEmpty) return plain;
-    try {
-      final compact = text
-          .replaceAll(RegExp(r'\s'), '')
-          .replaceAll('+', '-')
-          .replaceAll('/', '_');
-      final padded = compact.padRight(
-        compact.length + (4 - compact.length % 4) % 4,
-        '=',
-      );
-      final decoded = utf8.decode(base64Url.decode(padded));
-      final links = linesOf(decoded);
-      return links.isEmpty ? null : links;
-    } catch (_) {
-      return null;
-    }
-  }
-
-  Future<({List<String> links, String? label})> _fetchNodeLinks(
+  Future<({NodeExtraction nodes, String? label})> _fetchNodes(
     String url,
   ) async {
     final response = await request.getFileResponseForUrl(url);
@@ -675,27 +648,46 @@ class ProfilesAction extends _$ProfilesAction {
       decompressUnlabeled(response.data ?? Uint8List(0)),
       allowMalformed: true,
     );
-    final links = _nodeLinksIn(text);
-    if (links == null) {
+    final nodes = extractNodes(text);
+    if (nodes.onlyProviders) {
       throw const MessageException(
-        '这个链接里没有节点链接列表；如果是 Clash 配置文件，请用「链接」添加订阅',
+        '这个订阅只有 proxy-providers，暂不支持抽里面的节点',
       );
+    }
+    if (nodes.links.isEmpty && nodes.proxies.isEmpty) {
+      throw const MessageException('这个链接里读不出节点');
     }
     final fileName = getFileNameForDisposition(
       response.headers.firstValue('content-disposition'),
     );
     return (
-      links: links,
+      nodes: nodes,
       label: fileName?.replaceFirst(RegExp(r'\.(ya?ml|txt)$'), ''),
     );
   }
 
-  /// An airport subscription: [url] answers with node links, plain or
-  /// base64 wrapped, which become a node-only profile that can be
-  /// refreshed from the same URL. A Clash config answer is added as a
-  /// normal subscription instead.
-  Future<({int count, int skipped, bool clashConfig, String label})>
-  addNodeSubscription(String url) async {
+  Future<({List<Map<String, dynamic>> proxies, int skipped})> _nodesOf(
+    NodeExtraction nodes,
+    Set<String> taken,
+  ) async {
+    final decoded = nodes.links.isEmpty
+        ? (proxies: <Map<String, dynamic>>[], skipped: 0)
+        : await _decodeNodes(nodes.links, taken);
+    final proxies = [...decoded.proxies];
+    for (final proxy in nodes.proxies) {
+      final base = proxy['name']?.toString().trim().isNotEmpty == true
+          ? proxy['name'].toString()
+          : proxy['server']?.toString() ?? '节点';
+      proxies.add({...proxy, 'name': freeProxyName(base, taken)});
+    }
+    return (proxies: proxies, skipped: decoded.skipped + nodes.skipped);
+  }
+
+  /// A node subscription: whatever [url] answers with, only its nodes are
+  /// kept, as a node-only profile refreshable from the same URL.
+  Future<({int count, int skipped, String label})> addNodeSubscription(
+    String url,
+  ) async {
     final existingId = ModStore.localNodeSources.entries
         .where((entry) => entry.value == url)
         .map((entry) => int.tryParse(entry.key))
@@ -706,42 +698,24 @@ class ProfilesAction extends _$ProfilesAction {
       return (
         count: refreshed.count,
         skipped: refreshed.skipped,
-        clashConfig: false,
         label: existing.realLabel,
       );
     }
-    try {
-      final fetched = await _fetchNodeLinks(url);
-      final label = fetched.label ?? url.webUri?.host ?? '节点订阅';
-      final decoded = await _decodeNodes(fetched.links, {
-        ...reservedCustomProxyNames,
-        label,
-      });
-      if (decoded.proxies.isEmpty) {
-        throw const MessageException('订阅里读不出可用节点');
-      }
-      final saved = await _saveLocalNodes(
-        Profile.normal(label: label),
-        decoded.proxies,
-      );
-      await ModStore.setLocalNodeSource(saved.id, url);
-      return (
-        count: decoded.proxies.length,
-        skipped: decoded.skipped,
-        clashConfig: false,
-        label: label,
-      );
-    } on MessageException catch (error) {
-      if (!error.message.contains('Clash 配置文件')) rethrow;
-      final profile = await _download(Profile.normal(url: url));
-      putProfile(profile);
-      return (
-        count: 0,
-        skipped: 0,
-        clashConfig: true,
-        label: profile.realLabel,
-      );
+    final fetched = await _fetchNodes(url);
+    final label = fetched.label ?? url.webUri?.host ?? '节点订阅';
+    final nodes = await _nodesOf(fetched.nodes, {
+      ...reservedCustomProxyNames,
+      label,
+    });
+    if (nodes.proxies.isEmpty) {
+      throw const MessageException('订阅里读不出可用节点');
     }
+    final saved = await _saveLocalNodes(
+      Profile.normal(label: label),
+      nodes.proxies,
+    );
+    await ModStore.setLocalNodeSource(saved.id, url);
+    return (count: nodes.proxies.length, skipped: nodes.skipped, label: label);
   }
 
   /// Re-fetches a node subscription; on failure the old nodes stay.
@@ -752,17 +726,17 @@ class ProfilesAction extends _$ProfilesAction {
     if (url == null) {
       throw const MessageException('这个不是节点订阅，没有来源链接可刷新');
     }
-    final fetched = await _fetchNodeLinks(url);
-    final decoded = await _decodeNodes(fetched.links, {
+    final fetched = await _fetchNodes(url);
+    final nodes = await _nodesOf(fetched.nodes, {
       ...reservedCustomProxyNames,
       profile.realLabel,
       if (profile.label.isNotEmpty) profile.label,
     });
-    if (decoded.proxies.isEmpty) {
+    if (nodes.proxies.isEmpty) {
       throw const MessageException('订阅里读不出可用节点，已保留原来的节点');
     }
-    await _saveLocalNodes(profile, decoded.proxies);
-    return (count: decoded.proxies.length, skipped: decoded.skipped);
+    await _saveLocalNodes(profile, nodes.proxies);
+    return (count: nodes.proxies.length, skipped: nodes.skipped);
   }
 
   Future<void> deleteLocalNode(String name, [int? profileId]) async {

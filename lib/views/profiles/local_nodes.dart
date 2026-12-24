@@ -67,10 +67,9 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
       final String message;
       if (isSubscription) {
         final result = await action.addNodeSubscription(links.single);
-        message = result.clashConfig
-            ? '这是 Clash 配置订阅，已按订阅添加「${result.label}」'
-            : '已添加节点订阅「${result.label}」，共 ${result.count} 个节点'
-                  '${result.skipped > 0 ? '，跳过 ${result.skipped} 个读不出的链接' : ''}';
+        message =
+            '已添加节点订阅「${result.label}」，共 ${result.count} 个节点'
+            '${result.skipped > 0 ? '，跳过 ${result.skipped} 个读不出的节点' : ''}';
       } else {
         final result = await action.addLocalNodes(links);
         message =
