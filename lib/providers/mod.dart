@@ -90,6 +90,17 @@ class SpeedTestSourceVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Delay test URL edits, same bump pattern.
+final delayTestUrlVersionProvider =
+    NotifierProvider<DelayTestUrlVersion, int>(DelayTestUrlVersion.new);
+
+class DelayTestUrlVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Speed test start/finish, same bump pattern; the proxies menu label
 /// reads the running state from the speed test session itself.
 final speedTestRunningVersionProvider =

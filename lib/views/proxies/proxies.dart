@@ -139,6 +139,20 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           ref.read(autoTestIntervalVersionProvider.notifier).bump();
         },
       ),
+      _optionsMenuItem(
+        glyph: AppGlyphs.bolt,
+        label: '测延迟链接',
+        options: [for (final option in delayTestUrlOptions) option.id],
+        value: delayTestUrlOptionById(ModStore.delayTestUrlId).id,
+        textOf: (id) => delayTestUrlOptionById(id).name,
+        note: '所有组统一用这个链接测延迟',
+        onSelected: (id) async {
+          await ref
+              .read(proxiesActionProvider.notifier)
+              .setDelayTestUrl(delayTestUrlOptionById(id));
+          ref.read(delayTestUrlVersionProvider.notifier).bump();
+        },
+      ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,
         label: speedTestRunning ? '速度测速中…' : '速度测速（当前组全测）',
@@ -229,6 +243,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
   Widget build(BuildContext context) {
     final style = ref.watch(proxiesStyleSettingProvider);
     ref.watch(autoTestIntervalVersionProvider);
+    ref.watch(delayTestUrlVersionProvider);
     ref.watch(speedTestSourceVersionProvider);
     ref.watch(speedTestRunningVersionProvider);
     ref.watch(smartSelectVersionProvider);

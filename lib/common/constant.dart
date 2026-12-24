@@ -149,7 +149,7 @@ const hostCredentialKey = 'host_credential';
 const repository = 'concord-net/FlClash';
 const maxMobileWidth = 600;
 const maxLaptopWidth = 840;
-const defaultTestUrl = 'https://www.gstatic.com/generate_204';
+const defaultTestUrl = 'https://cp.cloudflare.com/generate_204';
 
 const shareLinkSchemes = {
   'hysteria',

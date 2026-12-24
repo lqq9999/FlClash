@@ -521,7 +521,7 @@ final class _ProxyWorkerState {
           type: type,
           now: info.now,
           hidden: info.hidden,
-          testUrl: info.testUrl.isEmpty ? null : info.testUrl,
+          testUrl: null,
           icon: info.icon,
         );
         _builtInfos[name] = info;

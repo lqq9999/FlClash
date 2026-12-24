@@ -237,6 +237,19 @@ class ModStore {
     await _prefs?.setString('mod_speed_cache', json.encode(speedCache));
   }
 
+  // --- Delay test URL option id; null until picked or migrated, which
+  // defaults to Cloudflare. The URL itself lives in the patch config's
+  // test-url, so every existing reader follows the pick. ---
+  static String? get delayTestUrlIdOrNull =>
+      _prefs?.getString('mod_delay_test_url');
+
+  static String get delayTestUrlId => delayTestUrlIdOrNull ?? 'cloudflare';
+
+  static Future<void> setDelayTestUrlId(String id) async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_delay_test_url', id);
+  }
+
   // --- Speed test source id; defaults to Google, which CF nodes reach. ---
   static String get speedTestSourceId =>
       _prefs?.getString('mod_speed_test_source') ?? 'google152';

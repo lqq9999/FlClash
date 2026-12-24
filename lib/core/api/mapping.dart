@@ -397,7 +397,9 @@ Group? groupOf(GroupInfo info, Proxy? Function(String name) memberOf) {
     ]),
     now: info.now,
     hidden: info.hidden,
-    testUrl: info.testUrl.isEmpty ? null : info.testUrl,
+    // The picked delay test URL governs every group, so the profile's own
+    // group url never reaches the delay readers; they fall back to it.
+    testUrl: null,
     icon: info.icon,
     name: info.name,
   );

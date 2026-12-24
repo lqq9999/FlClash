@@ -75,7 +75,9 @@ class ProxiesAction extends _$ProxiesAction {
     );
     ref.onDispose(() => _continuousTimer?.cancel());
     unawaited(
-      ModStore.ensureLoaded().then((_) {
+      ModStore.ensureLoaded().then((_) async {
+        if (!ref.mounted) return;
+        await _migrateDelayTestUrl();
         if (ref.mounted) _seedDelayCache(ref.read(currentProfileIdProvider));
       }),
     );
@@ -283,6 +285,38 @@ class ProxiesAction extends _$ProxiesAction {
       if (delay.value != null) {
         ModStore.recordDelay(profileId, delay.name, delay.value!);
       }
+    }
+  }
+
+  /// One-time move off the old Google default: a saved test-url still on
+  /// it was never picked, so it becomes Cloudflare. Any other saved URL
+  /// was set by hand and stays until the menu pick replaces it.
+  Future<void> _migrateDelayTestUrl() async {
+    if (ModStore.delayTestUrlIdOrNull != null) return;
+    final current = ref.read(
+      patchClashConfigProvider.select((state) => state.testUrl),
+    );
+    if (current != 'https://www.gstatic.com/generate_204' &&
+        current != defaultTestUrl) {
+      return;
+    }
+    await setDelayTestUrl(delayTestUrlOptions.first);
+  }
+
+  Future<void> setDelayTestUrl(DelayTestUrlOption option) async {
+    await ModStore.setDelayTestUrlId(option.id);
+    ref
+        .read(patchClashConfigProvider.notifier)
+        .update((state) => state.copyWith(testUrl: option.url));
+    _seedDelayCache(ref.read(currentProfileIdProvider), force: true);
+    updateGroupsDebounce();
+    // A running speed test or exit-geo query restores the config with a
+    // forced apply when it ends, which picks the new link up then.
+    if (!ModStore.speedTestRunning &&
+        ref.read(coreStatusProvider) == CoreStatus.connected) {
+      unawaited(
+        ref.read(setupActionProvider.notifier).applyProfile(silence: true),
+      );
     }
   }
 

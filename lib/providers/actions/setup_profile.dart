@@ -52,6 +52,7 @@ class SetupProfileBuilder {
     required SetupState setupState,
     required ConfigInputs inputs,
   }) async {
+    await ModStore.ensureLoaded();
     final profileId = setupState.profileId;
     final type = setupState.profileType;
     final source = profileId != null && type != ProfileType.custom
@@ -65,7 +66,7 @@ class SetupProfileBuilder {
           )
         : Recipe(source: await _writeSource(setupState));
     final effectiveSource = profileId != null && type != ProfileType.custom
-        ? await _withChainDialers(source, profileId)
+        ? await _withModWrapper(source, profileId)
         : source;
     return effectiveSource.withPatch(
       recipePatchOf(
@@ -89,13 +90,12 @@ class SetupProfileBuilder {
     );
   }
 
-  /// Chain dialers for subscription proxies ride a generated wrapper
-  /// script: the user's own script runs first, then dialer-proxy is set
-  /// by proxy name. Names that no longer exist are skipped silently.
-  Future<Recipe> _withChainDialers(Recipe source, int profileId) async {
-    await ModStore.ensureLoaded();
+  /// Mod rewrites ride a generated wrapper script: the user's own script
+  /// runs first, then chain dialers are set by proxy name and
+  /// url-test/fallback groups get the picked delay test URL as url.
+  Future<Recipe> _withModWrapper(Recipe source, int profileId) async {
     final dialers = ModStore.chainDialersOfProfile(profileId);
-    if (dialers.isEmpty) return source;
+    final healthUrl = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
     final userScript = source.script == null
         ? ''
         : await readTextFileTask(source.script!) ?? '';
@@ -111,6 +111,15 @@ class SetupProfileBuilder {
         ' for (var i = 0; i < config.proxies.length; i++) {'
         ' var p = config.proxies[i];'
         ' if (p && __dialers[p.name]) p["dialer-proxy"] = __dialers[p.name];'
+        ' } }',
+      )
+      ..writeln('  var __healthUrl = ${json.encode(healthUrl)};')
+      ..writeln(
+        '  if (config && Array.isArray(config["proxy-groups"])) {'
+        ' for (var j = 0; j < config["proxy-groups"].length; j++) {'
+        ' var g = config["proxy-groups"][j];'
+        ' if (g && (g.type === "url-test" || g.type === "fallback"))'
+        ' g.url = __healthUrl;'
         ' } }',
       )
       ..writeln('  return config;')
@@ -154,7 +163,13 @@ class SetupProfileBuilder {
       ),
       if (setupState.proxyGroups.isNotEmpty)
         'proxy-groups': [
-          for (final group in setupState.proxyGroups) group.definition,
+          for (final group in setupState.proxyGroups)
+            {
+              ...group.definition,
+              if (group.type == GroupType.URLTest ||
+                  group.type == GroupType.Fallback)
+                'url': delayTestUrlOptionById(ModStore.delayTestUrlId).url,
+            },
         ],
       'rules': [for (final rule in setupState.rules) rule.rawValue],
       if (injected.proxies.isNotEmpty) 'proxy-providers': injected.proxies,
