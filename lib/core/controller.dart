@@ -123,7 +123,9 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     if (proxies.isEmpty) {
       return Future.value(const {});
     }
-    return api.validateProxies(proxies);
+    return api.validateProxies([
+      for (final proxy in proxies) normalizeWireGuardProxy(proxy),
+    ]);
   }
 
   Future<Map<int, String>> validateFilters(List<String> filters) {

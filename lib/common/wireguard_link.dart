@@ -96,8 +96,37 @@ Map<String, dynamic>? parseWireGuardLink(String link) {
   return proxy;
 }
 
+/// [proxy] with a WireGuard address written into the wrong field moved to
+/// the right one: the Core reads `ip` as IPv4 and `ipv6` as IPv6, and a
+/// node carrying an IPv6 address in `ip` (as some generators emit) is
+/// warned about and dropped. A correctly placed address wins over a
+/// misplaced duplicate; other types and fields pass through untouched.
+Map<String, dynamic> normalizeWireGuardProxy(Map<String, dynamic> proxy) {
+  if (proxy['type'] != 'wireguard') return proxy;
+  final ip = proxy['ip'] is String ? (proxy['ip'] as String).trim() : '';
+  final ipv6 = proxy['ipv6'] is String
+      ? (proxy['ipv6'] as String).trim()
+      : '';
+  final ipIsV6 = ip.contains(':');
+  final ipv6IsV4 = ipv6.contains('.') && !ipv6.contains(':');
+  if (!ipIsV6 && !ipv6IsV4) return proxy;
+  final next = {...proxy};
+  if (ipIsV6 && ipv6IsV4) {
+    next['ip'] = ipv6;
+    next['ipv6'] = ip;
+  } else if (ipIsV6) {
+    if (ipv6.isEmpty) next['ipv6'] = ip;
+    next.remove('ip');
+  } else {
+    if (ip.isEmpty) next['ip'] = ipv6;
+    next.remove('ipv6');
+  }
+  return next;
+}
+
 /// The share link for a WireGuard [proxy], or null for other types.
-String? encodeWireGuardLink(Map<String, dynamic> proxy) {
+String? encodeWireGuardLink(Map<String, dynamic> rawProxy) {
+  final proxy = normalizeWireGuardProxy(rawProxy);
   if (proxy['type'] != 'wireguard') return null;
   final privateKey = proxy['private-key']?.toString();
   final server = proxy['server']?.toString();

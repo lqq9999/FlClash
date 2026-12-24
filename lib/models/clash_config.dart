@@ -457,7 +457,9 @@ abstract class CustomProxy with _$CustomProxy {
   factory CustomProxy.fromDefinition(Map definition, {int? id}) {
     return CustomProxy(
       id: id ?? snowflake.id,
-      definition: Map<String, dynamic>.from(definition),
+      definition: normalizeWireGuardProxy(
+        Map<String, dynamic>.from(definition),
+      ),
     );
   }
 }

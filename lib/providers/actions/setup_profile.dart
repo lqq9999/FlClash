@@ -270,6 +270,20 @@ class SetupProfileBuilder {
         ' g.url = __healthUrl;'
         ' } }',
       )
+      ..writeln(
+        '  if (config && Array.isArray(config.proxies)) {'
+        ' config.proxies.forEach(function (p) {'
+        ' if (!p || p.type !== "wireguard") return;'
+        ' var ip = typeof p.ip === "string" ? p.ip.trim() : "";'
+        ' var ipv6 = typeof p.ipv6 === "string" ? p.ipv6.trim() : "";'
+        ' var ipIsV6 = ip.indexOf(":") >= 0;'
+        ' var ipv6IsV4 = ipv6.indexOf(".") >= 0 &&'
+        ' ipv6.indexOf(":") < 0;'
+        ' if (ipIsV6 && ipv6IsV4) { p.ip = ipv6; p.ipv6 = ip; }'
+        ' else if (ipIsV6) { if (!ipv6) p.ipv6 = ip; delete p.ip; }'
+        ' else if (ipv6IsV4) { if (!ip) p.ip = ipv6; delete p.ipv6; }'
+        ' }); }',
+      )
       ..writeln('  return config;')
       ..writeln('}')
       ..writeln(
@@ -409,7 +423,9 @@ class SetupProfileBuilder {
       proxies.add({...node}..remove('dialer-proxy'));
     }
     final text = await encodeYamlTask({
-      'proxies': proxies,
+      'proxies': [
+        for (final proxy in proxies) normalizeWireGuardProxy(proxy),
+      ],
       if (groups.isNotEmpty) 'proxy-groups': groups,
       'rules': [for (final rule in setupState.rules) rule.rawValue],
       if (injected.proxies.isNotEmpty) 'proxy-providers': injected.proxies,

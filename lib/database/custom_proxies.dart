@@ -66,7 +66,7 @@ extension RawCustomProxyExt on RawCustomProxy {
   CustomProxy toCustomProxy() {
     return CustomProxy(
       id: id,
-      definition: definition,
+      definition: normalizeWireGuardProxy(definition),
       order: order,
       emptyOptions: {
         for (final name in emptyOptions ?? const {}) ?_proxyFields[name],
@@ -79,7 +79,7 @@ extension CustomProxiesCompanionExt on CustomProxy {
   CustomProxiesCompanion toCompanion([String? order]) {
     return CustomProxiesCompanion.insert(
       id: Value(id),
-      definition: definition,
+      definition: normalizeWireGuardProxy(definition),
       order: Value(order ?? this.order),
       emptyOptions: Value({for (final field in emptyOptions) field.name}),
     );

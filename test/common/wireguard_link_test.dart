@@ -97,6 +97,69 @@ void main() {
       expect(encodeWireGuardLink({'type': 'ss'}), isNull);
     });
 
+    test('normalize moves an IPv6 address out of ip', () {
+      final proxy = normalizeWireGuardProxy({
+        'name': 'WG6',
+        'type': 'wireguard',
+        'server': 'wg.example.com',
+        'port': 38047,
+        'ip': 'fd01:5ca1:ab1e::2/128',
+        'private-key': 'AAAA',
+        'public-key': 'BBBB',
+        'allowed-ips': ['::/0'],
+        'udp': true,
+        'mtu': 1280,
+        'remote-dns-resolve': true,
+        'dns': ['2001:db8::4', '2001:db8::6'],
+      });
+      expect(proxy.containsKey('ip'), isFalse);
+      expect(proxy['ipv6'], 'fd01:5ca1:ab1e::2/128');
+      expect(proxy['allowed-ips'], ['::/0']);
+      expect(proxy['dns'], ['2001:db8::4', '2001:db8::6']);
+      expect(proxy['mtu'], 1280);
+      expect(proxy['private-key'], 'AAAA');
+    });
+
+    test('normalize swaps crossed fields and leaves correct ones', () {
+      final crossed = normalizeWireGuardProxy({
+        'type': 'wireguard',
+        'ip': 'fd01::2/128',
+        'ipv6': '172.16.0.2/32',
+      });
+      expect(crossed['ip'], '172.16.0.2/32');
+      expect(crossed['ipv6'], 'fd01::2/128');
+      final dual = {
+        'type': 'wireguard',
+        'ip': '172.16.0.2/32',
+        'ipv6': 'fd01::2/128',
+      };
+      expect(normalizeWireGuardProxy(dual), same(dual));
+      final v4Only = {'type': 'wireguard', 'ip': '172.16.0.2/32'};
+      expect(normalizeWireGuardProxy(v4Only), same(v4Only));
+      final other = {'type': 'ss', 'ip': 'fd01::2/128'};
+      expect(normalizeWireGuardProxy(other), same(other));
+      final odd = {'type': 'wireguard', 'ip': 123, 'ipv6': null};
+      expect(normalizeWireGuardProxy(odd), same(odd));
+    });
+
+    test('yaml extraction normalizes a wireguard node', () {
+      final result = extractNodes('''
+proxies:
+  - name: WG6
+    type: wireguard
+    server: wg.example.com
+    port: 38047
+    ip: fd01:5ca1:ab1e::2/128
+    private-key: AAAA
+    public-key: BBBB
+    allowed-ips: ['::/0']
+''');
+      expect(result.proxies, hasLength(1));
+      expect(result.proxies.single.containsKey('ip'), isFalse);
+      expect(result.proxies.single['ipv6'], 'fd01:5ca1:ab1e::2/128');
+      expect(result.proxies.single['allowed-ips'], ['::/0']);
+    });
+
     test('extraction recognises wireguard links in mixed text', () {
       final result = extractNodes(
         '节点：wireguard://AAAA@1.2.3.4:51820?publickey=BBBB#WG '

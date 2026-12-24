@@ -539,7 +539,8 @@ class ProfilesAction extends _$ProfilesAction {
     if (proxies is! List) return const [];
     return [
       for (final proxy in proxies)
-        if (proxy is Map) Map<String, dynamic>.from(proxy),
+        if (proxy is Map)
+          normalizeWireGuardProxy(Map<String, dynamic>.from(proxy)),
     ];
   }
 
@@ -556,9 +557,12 @@ class ProfilesAction extends _$ProfilesAction {
     bool markLocal = false,
   }) async {
     final group = profile.label.isEmpty ? localNodesLabel : profile.label;
-    final names = [for (final proxy in proxies) proxy['name'].toString()];
+    final normalized = [
+      for (final proxy in proxies) normalizeWireGuardProxy(proxy),
+    ];
+    final names = [for (final proxy in normalized) proxy['name'].toString()];
     final config = await encodeYamlTask({
-      'proxies': proxies,
+      'proxies': normalized,
       'proxy-groups': [
         {
           'name': group,

@@ -1,6 +1,7 @@
 import 'dart:convert';
 
 import 'constant.dart';
+import 'wireguard_link.dart';
 import 'yaml.dart';
 
 typedef NodeExtraction = ({
@@ -83,7 +84,11 @@ NodeExtraction? _fromYaml(String text) {
     var skipped = 0;
     for (final entry in rawProxies) {
       if (entry is Map && entry['type'] != null) {
-        proxies.add(Map<String, dynamic>.from(entry)..remove('dialer-proxy'));
+        proxies.add(
+          normalizeWireGuardProxy(
+            Map<String, dynamic>.from(entry)..remove('dialer-proxy'),
+          ),
+        );
       } else {
         skipped++;
       }
