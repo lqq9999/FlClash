@@ -12,6 +12,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'card.dart';
 import 'common.dart';
+import 'speed_test.dart';
 import 'unfold.dart';
 
 const _headerInset = 10.0;
@@ -64,6 +65,13 @@ class _GroupListState extends ConsumerState<_GroupList> {
   void initState() {
     super.initState();
     _controller = sheetScrollController(context);
+    ref.listenManual(speedTestRunningVersionProvider, (prev, next) {
+      if (speedTestRunning) return;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || !_controller.hasClients) return;
+        _controller.position.hold(() {}).cancel();
+      });
+    });
   }
 
   @override

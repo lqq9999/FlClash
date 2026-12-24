@@ -67,13 +67,21 @@ Future<void> _showProgressDialog(_SpeedSession session) async {
 
 Future<void> _openProgressDialog(_SpeedSession session) async {
   var popped = false;
-  BuildContext? dialogContext;
+  Route<void>? dialogRoute;
+  NavigatorState? dialogNavigator;
   void close() {
     if (popped) return;
-    final dialog = dialogContext;
-    if (dialog == null || !dialog.mounted) return;
+    final route = dialogRoute;
+    final navigator = dialogNavigator;
+    if (route == null || navigator == null || !navigator.mounted) return;
     popped = true;
-    Navigator.of(dialog).pop();
+    // Remove this route itself, never pop the page under it.
+    if (!route.isActive) return;
+    if (route.isCurrent) {
+      navigator.pop();
+    } else {
+      navigator.removeRoute(route);
+    }
   }
 
   session.closeDialog = close;
@@ -82,7 +90,8 @@ Future<void> _openProgressDialog(_SpeedSession session) async {
       dismissible: false,
       child: Builder(
         builder: (context) {
-          dialogContext = context;
+          dialogRoute = ModalRoute.of(context);
+          dialogNavigator = Navigator.of(context);
           if (!session.dialogShown.isCompleted) {
             session.dialogShown.complete();
           }
@@ -314,7 +323,8 @@ Future<void> _runSpeedTests(
         injected = true;
         final applied = await ref
             .read(setupActionProvider.notifier)
-            .applyProfile(silence: true, force: true);
+            .applyProfile(silence: true, force: true)
+            .timeout(const Duration(seconds: 20), onTimeout: () => false);
         if (session.cancelled) continue;
         abortReason ??= environmentAbort();
         if (abortReason != null) continue;
@@ -413,7 +423,8 @@ Future<void> _runSpeedTests(
           try {
             await ref
                 .read(setupActionProvider.notifier)
-                .applyProfile(silence: true, force: true);
+                .applyProfile(silence: true, force: true)
+                .timeout(const Duration(seconds: 20), onTimeout: () => false);
           } catch (_) {}
         }
       }
@@ -427,12 +438,14 @@ Future<void> _runSpeedTests(
     ModStore.speedTestRunning = false;
     ref.read(speedTestRunningVersionProvider.notifier).bump();
     session.closeDialog?.call();
-    unawaited(
-      Future<void>.delayed(const Duration(seconds: 1), () {
-        session.progress.dispose();
-        session.stopping.dispose();
-      }),
-    );
+    unawaited(() async {
+      try {
+        await session.dialogFuture?.timeout(const Duration(seconds: 5));
+      } catch (_) {}
+      await Future<void>.delayed(const Duration(milliseconds: 500));
+      session.progress.dispose();
+      session.stopping.dispose();
+    }());
   }
   unawaited(ref.read(proxiesActionProvider.notifier).applySmartSelection());
   final reasonSummary = failureReasons.isEmpty

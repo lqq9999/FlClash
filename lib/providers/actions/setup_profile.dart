@@ -131,8 +131,7 @@ class SetupProfileBuilder {
 
   /// Mod rewrites ride a generated wrapper script: the user's own script
   /// runs first, then the local nodes this profile picked are injected
-  /// under a select group of their own (also offered inside every select
-  /// group the profile already has, and appended to any group whose
+  /// under a select group of their own (and appended to any group whose
   /// filter regex matches the node's original name), chain dialers are
   /// set by proxy name and url-test/fallback groups get the picked
   /// delay test URL as url.
@@ -162,12 +161,16 @@ class SetupProfileBuilder {
         ' if (!Array.isArray(config.proxies)) config.proxies = [];'
         ' if (!Array.isArray(config["proxy-groups"]))'
         ' config["proxy-groups"] = [];'
-        ' var __taken = {DIRECT: 1, REJECT: 1, "REJECT-DROP": 1,'
-        ' COMPATIBLE: 1, PASS: 1, "PASS-RULE": 1, GLOBAL: 1};'
+        ' var __taken = Object.assign(Object.create(null),'
+        ' {DIRECT: 1, REJECT: 1, "REJECT-DROP": 1, COMPATIBLE: 1,'
+        ' PASS: 1, "PASS-RULE": 1, GLOBAL: 1});'
         ' config.proxies.forEach(function (p) {'
         ' if (p && p.name) __taken[p.name] = 1; });'
         ' config["proxy-groups"].forEach(function (g) {'
-        ' if (g && g.name) __taken[g.name] = 1; });'
+        ' if (!g) return;'
+        ' if (g.name) __taken[g.name] = 1;'
+        ' if (Array.isArray(g.proxies)) g.proxies.forEach('
+        ' function (m) { __taken[m] = 1; }); });'
         ' var __free = function (base) {'
         ' if (!__taken[base]) { __taken[base] = 1; return base; }'
         ' var name = base + "（额外）";'
@@ -199,25 +202,31 @@ class SetupProfileBuilder {
         ' try { return new RegExp(src, flags); }'
         ' catch (e) { return null; } };'
         ' config["proxy-groups"].forEach(function (g) {'
-        ' if (!g || !g.filter) return;'
+        ' if (!g) return;'
+        ' if (Array.isArray(g.proxies)) { var __seen = Object.create(null);'
+        ' g.proxies = g.proxies.filter(function (m) {'
+        ' if (__seen[m]) return false; __seen[m] = 1; return true; }); }'
+        ' if (!g.filter) return;'
         ' var filter = __regex(g.filter);'
         ' if (!filter) return;'
         ' var exclude = __regex(g["exclude-filter"]);'
         ' var excludeType = __regex(g["exclude-type"]);'
         ' if (!Array.isArray(g.proxies)) g.proxies = [];'
+        ' var __auto = g["include-all"] || g["include-all-proxies"];'
         ' __pairs.forEach(function (pair) {'
         ' try {'
         ' if (!filter.test(pair.orig)) return;'
         ' if (exclude && exclude.test(pair.orig)) return;'
         ' if (excludeType && excludeType.test(pair.type)) return;'
+        ' if (__auto && filter.test(pair.name) &&'
+        ' !(exclude && exclude.test(pair.name))) return;'
         ' } catch (e) { return; }'
-        ' if (g.proxies.indexOf(pair.name) < 0)'
+        ' if (g.proxies.indexOf(pair.name) < 0 &&'
+        ' g.proxies.indexOf(pair.orig) < 0)'
         ' g.proxies.push(pair.name);'
         ' });'
         ' });'
         ' var __group = __free("额外节点");'
-        ' var __selects = config["proxy-groups"].filter(function (g) {'
-        ' return g && g.type === "select"; });'
         ' var __extra = {name: __group, type: "select",'
         ' proxies: __names};'
         ' var __at = -1;'
@@ -231,10 +240,6 @@ class SetupProfileBuilder {
         ' __at = i + 1; break; } }'
         ' if (__at >= 0) config["proxy-groups"].splice(__at, 0, __extra);'
         ' else config["proxy-groups"].push(__extra);'
-        ' __selects.forEach(function (g) {'
-        ' if (!Array.isArray(g.proxies)) g.proxies = [];'
-        ' if (g.proxies.indexOf(__group) < 0) g.proxies.push(__group);'
-        ' });'
         ' }',
       )
       ..writeln('  var __probe = ${json.encode(ModStore.probeNodes)};')
@@ -326,6 +331,9 @@ class SetupProfileBuilder {
         'GLOBAL',
         for (final proxy in proxies) proxy['name'].toString(),
         for (final group in groups) group['name'].toString(),
+        for (final group in groups)
+          if (group['proxies'] is List)
+            for (final member in group['proxies'] as List) '$member',
       };
       String free(String base) {
         if (taken.add(base)) return base;
@@ -349,29 +357,34 @@ class SetupProfileBuilder {
         proxies.add(proxy);
       }
       for (final group in groups) {
+        final members = group['proxies'];
+        final list = <dynamic>{
+          if (members is List) ...members,
+        }.toList();
+        if (members is List) group['proxies'] = list;
         final filter = _configRegex(group['filter']);
         if (filter == null) continue;
+        group['proxies'] = list;
         final exclude = _configRegex(group['exclude-filter']);
         final excludeType = _configRegex(group['exclude-type']);
-        final members = group['proxies'];
-        final list = <dynamic>[if (members is List) ...members];
+        final auto =
+            group['include-all'] == true ||
+            group['include-all-proxies'] == true;
         for (final pair in pairs) {
           if (!filter.hasMatch(pair.orig)) continue;
           if (exclude?.hasMatch(pair.orig) ?? false) continue;
           if (excludeType?.hasMatch(pair.type) ?? false) continue;
-          if (!list.contains(pair.name)) list.add(pair.name);
+          if (auto &&
+              filter.hasMatch(pair.name) &&
+              !(exclude?.hasMatch(pair.name) ?? false)) {
+            continue;
+          }
+          if (!list.contains(pair.name) && !list.contains(pair.orig)) {
+            list.add(pair.name);
+          }
         }
-        group['proxies'] = list;
       }
       final groupName = free('额外节点');
-      for (final group in groups) {
-        if (group['type'] != 'select') continue;
-        final members = group['proxies'];
-        group['proxies'] = [
-          if (members is List) ...members,
-          if (members is! List || !members.contains(groupName)) groupName,
-        ];
-      }
       final extra = {'name': groupName, 'type': 'select', 'proxies': names};
       final position = ModStore.includedGroupPositionOf(
         setupState.profileId,

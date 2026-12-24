@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'card.dart';
 import 'common.dart';
 import 'group_tabs.dart';
+import 'speed_test.dart';
 
 class ProxiesTabView extends ConsumerStatefulWidget {
   const ProxiesTabView({super.key});
@@ -44,6 +45,16 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
         _updateTabController(groupNames.length, index);
       }
     }, fireImmediately: true);
+    ref.listenManual(speedTestRunningVersionProvider, (prev, next) {
+      if (speedTestRunning) return;
+      // A stopped session can leave this list's scroll activity stuck.
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        final controller = _scrollControllers[currentGroup?.name];
+        if (controller == null || !controller.hasClients) return;
+        controller.position.hold(() {}).cancel();
+      });
+    });
   }
 
   @override
