@@ -133,20 +133,49 @@ extension type CoreController._(CoreBackend _backend) implements CoreBackend {
     return api.validateFilters(filters);
   }
 
-  Future<List<String>> encodeShareLinks(List<Map<String, dynamic>> proxies) {
+  Future<List<String>> encodeShareLinks(List<Map<String, dynamic>> proxies) async {
     if (proxies.isEmpty) {
-      return Future.value(const []);
+      return const [];
     }
-    return api.encodeLinks(proxies);
+    final wireGuard = [for (final proxy in proxies) encodeWireGuardLink(proxy)];
+    if (wireGuard.every((link) => link == null)) {
+      return api.encodeLinks(proxies);
+    }
+    final rest = [
+      for (var i = 0; i < proxies.length; i++)
+        if (wireGuard[i] == null) proxies[i],
+    ];
+    final encoded = rest.isEmpty
+        ? const <String>[]
+        : await api.encodeLinks(rest);
+    var next = 0;
+    return [
+      for (final link in wireGuard) link ?? encoded[next++],
+    ];
   }
 
   Future<List<List<Map<String, dynamic>>>> decodeShareLinks(
     List<String> lines,
-  ) {
+  ) async {
     if (lines.isEmpty) {
-      return Future.value(const []);
+      return const [];
     }
-    return api.decodeLinks(lines);
+    final wireGuard = [for (final line in lines) parseWireGuardLink(line)];
+    if (wireGuard.every((proxy) => proxy == null)) {
+      return api.decodeLinks(lines);
+    }
+    final rest = [
+      for (var i = 0; i < lines.length; i++)
+        if (wireGuard[i] == null) lines[i],
+    ];
+    final decoded = rest.isEmpty
+        ? const <List<Map<String, dynamic>>>[]
+        : await api.decodeLinks(rest);
+    var next = 0;
+    return [
+      for (final proxy in wireGuard)
+        if (proxy != null) [proxy] else decoded[next++],
+    ];
   }
 
   Future<String?> validateConfigWithData(List<int> data) async {

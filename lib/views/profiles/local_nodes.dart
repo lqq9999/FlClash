@@ -58,7 +58,7 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
       setState(
         () => _error =
             '只认节点链接（ss://、vmess://、vless://、trojan://、'
-            'hysteria2://、tuic://、anytls:// 等）或机场订阅链接',
+            'hysteria2://、tuic://、anytls://、wireguard:// 等）或机场订阅链接',
       );
       return;
     }
@@ -139,26 +139,86 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   List<Map<String, dynamic>>? _nodes;
   var _selecting = false;
   final _selected = <String>{};
+  final _delays = <String, int>{};
+  final _probeAbort = Completer<void>();
+  var _probeCancelled = false;
+  var _probing = false;
+  var _probeAgain = false;
+
+  int? get _sourceId => widget.profileId ?? ModStore.localNodesProfileId;
 
   @override
   void initState() {
     super.initState();
-    unawaited(_reload());
+    unawaited(_reload(probe: true));
   }
 
-  Future<void> _reload() async {
+  @override
+  void dispose() {
+    _probeCancelled = true;
+    if (!_probeAbort.isCompleted) _probeAbort.complete();
+    super.dispose();
+  }
+
+  Future<void> _reload({bool probe = false}) async {
     final nodes = await ref
         .read(profilesActionProvider.notifier)
         .localNodes(widget.profileId);
-    if (mounted) {
-      setState(() => _nodes = nodes);
+    if (!mounted) return;
+    final sourceId = _sourceId;
+    final names = {for (final node in nodes) node['name'].toString()};
+    _delays.removeWhere((name, _) => !names.contains(name));
+    if (sourceId != null) {
+      for (final name in names) {
+        final delay = ModStore.delayCache['$sourceId|$name']?[0];
+        if (delay != null && delay != 0) {
+          _delays.putIfAbsent(name, () => delay);
+        }
+      }
+    }
+    setState(() => _nodes = nodes);
+    if (probe) {
+      unawaited(_probeDelays(nodes));
+    }
+  }
+
+  Future<void> _probeDelays(List<Map<String, dynamic>> nodes) async {
+    final sourceId = _sourceId;
+    if (sourceId == null || nodes.isEmpty) return;
+    if (_probing) {
+      _probeAgain = true;
+      return;
+    }
+    _probing = true;
+    try {
+      await _probeNodeDelays(
+        targets: [
+          for (final node in nodes) (sourceId: sourceId, node: node),
+        ],
+        abort: _probeAbort.future,
+        isCancelled: () => _probeCancelled,
+        isMounted: () => mounted,
+        onResult: (_, name, value) {
+          _delays[name] = value;
+          if (mounted) setState(() {});
+        },
+      );
+    } finally {
+      _probing = false;
+    }
+    if (_probeAgain && mounted && !_probeCancelled) {
+      _probeAgain = false;
+      final current = _nodes;
+      if (current != null) {
+        unawaited(_probeDelays(current));
+      }
     }
   }
 
   Future<void> _handleAdd() async {
     final message = await showAddLocalNodeDialog(context, ref);
     if (message != null) {
-      await _reload();
+      await _reload(probe: true);
     }
   }
 
@@ -205,7 +265,7 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
       ),
     );
     if (saved) {
-      await _reload();
+      await _reload(probe: true);
     }
   }
 
@@ -358,8 +418,22 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: _selecting
-                        ? Checkbox(
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        if (_delays[node['name'].toString()] case final delay?
+                            when delay != 0)
+                          Padding(
+                            padding: const EdgeInsets.only(right: 4),
+                            child: Text(
+                              delay > 0 ? '$delay ms' : '超时',
+                              style: TextStyle(
+                                color: context.colorScheme.delayColor(delay),
+                              ),
+                            ),
+                          ),
+                        if (_selecting)
+                          Checkbox(
                             value: _selected.contains(
                               node['name'].toString(),
                             ),
@@ -367,21 +441,20 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                             onChanged: (_) =>
                                 _toggleSelected(node['name'].toString()),
                           )
-                        : Row(
-                            mainAxisSize: MainAxisSize.min,
-                            children: [
-                              IconButton(
-                                tooltip: context.appLocalizations.edit,
-                                onPressed: () => _handleEdit(node),
-                                icon: const GlyphIcon(AppGlyphs.edit),
-                              ),
-                              IconButton(
-                                tooltip: context.appLocalizations.delete,
-                                onPressed: () => _handleDelete(node),
-                                icon: const GlyphIcon(AppGlyphs.delete),
-                              ),
-                            ],
+                        else ...[
+                          IconButton(
+                            tooltip: context.appLocalizations.edit,
+                            onPressed: () => _handleEdit(node),
+                            icon: const GlyphIcon(AppGlyphs.edit),
                           ),
+                          IconButton(
+                            tooltip: context.appLocalizations.delete,
+                            onPressed: () => _handleDelete(node),
+                            icon: const GlyphIcon(AppGlyphs.delete),
+                          ),
+                        ],
+                      ],
+                    ),
                     onPressed: _selecting
                         ? () => _toggleSelected(node['name'].toString())
                         : () => _handleEdit(node),
@@ -392,7 +465,100 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   }
 }
 
-var _includeProbeRunning = false;
+var _nodeProbeRunning = false;
+
+/// These nodes may not be in the running config, so copies under a
+/// unique prefix are injected for the probe and removed after; the
+/// speed-test flag keeps speed/geo sessions and continuous delay
+/// testing out meanwhile.
+Future<void> _probeNodeDelays({
+  required List<({int sourceId, Map<String, dynamic> node})> targets,
+  required Future<void> abort,
+  required bool Function() isCancelled,
+  required bool Function() isMounted,
+  required void Function(int sourceId, String name, int value) onResult,
+  int? alsoRecordProfileId,
+}) async {
+  if (targets.isEmpty || _nodeProbeRunning) return;
+  final container = globalState.container;
+  if (ModStore.speedTestRunning) {
+    dialogs.showBanner('测速进行中，这页的延迟先不测', level: BannerLevel.warning);
+    return;
+  }
+  if (container.read(coreStatusProvider) != CoreStatus.connected) {
+    dialogs.showBanner('VPN 没开，这页的延迟没测', level: BannerLevel.warning);
+    return;
+  }
+  _nodeProbeRunning = true;
+  ModStore.speedTestRunning = true;
+  final startProfileId = container.read(currentProfileIdProvider);
+  final prefix = '__mod_probe_${DateTime.now().millisecondsSinceEpoch}_';
+  bool stale() =>
+      isCancelled() ||
+      container.read(currentProfileIdProvider) != startProfileId ||
+      container.read(coreStatusProvider) != CoreStatus.connected;
+  var injected = false;
+  try {
+    ModStore.probeNodes = [
+      for (var i = 0; i < targets.length; i++)
+        {...targets[i].node, 'name': '$prefix$i'},
+    ];
+    injected = true;
+    final applied = await container
+        .read(setupActionProvider.notifier)
+        .applyProfile(silence: true, force: true);
+    if (!applied) {
+      if (isMounted()) {
+        dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
+      }
+      return;
+    }
+    if (stale()) return;
+    final url = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
+    final timeout = container.read(appSettingProvider).delayTestTimeout;
+    final pool = TaskPool(maxConcurrentDelayTests);
+    await Future.wait([
+      for (var i = 0; i < targets.length; i++)
+        pool.run(() async {
+          if (stale()) return;
+          try {
+            final result = await container
+                .read(coreHandlerProvider)
+                .api
+                .testDelay(
+                  '$prefix$i',
+                  url: url,
+                  timeout: timeout,
+                  abort: abort,
+                );
+            final name = targets[i].node['name'].toString();
+            ModStore.recordDelay(targets[i].sourceId, name, result.value);
+            if (alsoRecordProfileId != null &&
+                alsoRecordProfileId != targets[i].sourceId) {
+              ModStore.recordDelay(alsoRecordProfileId, name, result.value);
+            }
+            onResult(targets[i].sourceId, name, result.value);
+          } catch (_) {}
+        }),
+    ]);
+  } catch (_) {
+    if (isMounted()) {
+      dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
+    }
+  } finally {
+    ModStore.probeNodes = const [];
+    if (injected &&
+        container.read(coreStatusProvider) == CoreStatus.connected) {
+      try {
+        await container
+            .read(setupActionProvider.notifier)
+            .applyProfile(silence: true, force: true);
+      } catch (_) {}
+    }
+    ModStore.speedTestRunning = false;
+    _nodeProbeRunning = false;
+  }
+}
 
 /// Picks which separately added nodes one profile includes when it runs.
 class IncludeLocalNodesView extends ConsumerStatefulWidget {
@@ -479,103 +645,25 @@ class _IncludeLocalNodesViewState
     }
   }
 
-  /// These nodes may not be in the running config, so copies under a
-  /// unique prefix are injected for the probe and removed after; the
-  /// speed-test flag keeps speed/geo sessions and continuous delay
-  /// testing out meanwhile.
   Future<void> _probeDelays(
     List<({Profile profile, String label, List<Map<String, dynamic>> nodes})>
     groups,
-  ) async {
-    final targets = [
-      for (final group in groups)
-        for (final node in group.nodes)
-          (sourceId: group.profile.id, node: node),
-    ];
-    if (targets.isEmpty || _includeProbeRunning) return;
-    final container = globalState.container;
-    if (ModStore.speedTestRunning) {
-      dialogs.showBanner('测速进行中，这页的延迟先不测', level: BannerLevel.warning);
-      return;
-    }
-    if (container.read(coreStatusProvider) != CoreStatus.connected) {
-      dialogs.showBanner('VPN 没开，这页的延迟没测', level: BannerLevel.warning);
-      return;
-    }
-    _includeProbeRunning = true;
-    ModStore.speedTestRunning = true;
-    final startProfileId = container.read(currentProfileIdProvider);
-    final prefix =
-        '__mod_probe_${DateTime.now().millisecondsSinceEpoch}_';
-    bool stale() =>
-        _probeCancelled ||
-        container.read(currentProfileIdProvider) != startProfileId ||
-        container.read(coreStatusProvider) != CoreStatus.connected;
-    var injected = false;
-    try {
-      ModStore.probeNodes = [
-        for (var i = 0; i < targets.length; i++)
-          {...targets[i].node, 'name': '$prefix$i'},
-      ];
-      injected = true;
-      final applied = await container
-          .read(setupActionProvider.notifier)
-          .applyProfile(silence: true, force: true);
-      if (!applied) {
-        if (mounted) {
-          dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
-        }
-        return;
-      }
-      if (stale()) return;
-      final url = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
-      final timeout = container.read(appSettingProvider).delayTestTimeout;
-      final pool = TaskPool(maxConcurrentDelayTests);
-      await Future.wait([
-        for (var i = 0; i < targets.length; i++)
-          pool.run(() async {
-            if (stale()) return;
-            try {
-              final result = await container
-                  .read(coreHandlerProvider)
-                  .api
-                  .testDelay(
-                    '$prefix$i',
-                    url: url,
-                    timeout: timeout,
-                    abort: _probeAbort.future,
-                  );
-              final name = targets[i].node['name'].toString();
-              ModStore.recordDelay(targets[i].sourceId, name, result.value);
-              if (widget.profile.id != targets[i].sourceId) {
-                ModStore.recordDelay(widget.profile.id, name, result.value);
-              }
-              _delays[ProfilesAction.includedNodeKey(
-                    targets[i].sourceId,
-                    name,
-                  )] =
-                  result.value;
-              if (mounted) setState(() {});
-            } catch (_) {}
-          }),
-      ]);
-    } catch (_) {
-      if (mounted) {
-        dialogs.showBanner('延迟测试注入失败', level: BannerLevel.warning);
-      }
-    } finally {
-      ModStore.probeNodes = const [];
-      if (injected &&
-          container.read(coreStatusProvider) == CoreStatus.connected) {
-        try {
-          await container
-              .read(setupActionProvider.notifier)
-              .applyProfile(silence: true, force: true);
-        } catch (_) {}
-      }
-      ModStore.speedTestRunning = false;
-      _includeProbeRunning = false;
-    }
+  ) {
+    return _probeNodeDelays(
+      targets: [
+        for (final group in groups)
+          for (final node in group.nodes)
+            (sourceId: group.profile.id, node: node),
+      ],
+      abort: _probeAbort.future,
+      isCancelled: () => _probeCancelled,
+      isMounted: () => mounted,
+      alsoRecordProfileId: widget.profile.id,
+      onResult: (sourceId, name, value) {
+        _delays[ProfilesAction.includedNodeKey(sourceId, name)] = value;
+        if (mounted) setState(() {});
+      },
+    );
   }
 
   Future<void> _save() async {

@@ -168,6 +168,8 @@ const shareLinkSchemes = {
   'socks5h',
   'anytls',
   'mierus',
+  'wireguard',
+  'wg',
 };
 
 const stringListEquality = ListEquality<String>();
