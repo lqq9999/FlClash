@@ -249,6 +249,7 @@ class ProxyCard extends ConsumerWidget {
         ),
       if (_speedEligible)
         PopupMenuItem(
+          glyph: AppGlyphs.proxies,
           label: '查看落地区域',
           onPressed: () => showExitGeo(context, ref, proxy),
         ),

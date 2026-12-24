@@ -141,7 +141,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,
-        label: speedTestRunning ? '速度测速中…' : '速度测速（当前组）',
+        label: speedTestRunning ? '速度测速中…' : '速度测速（当前组全测）',
         section: const PopupMenuSection(),
         onPressed: () => speedTestCurrentGroup(context, ref),
       ),
@@ -168,6 +168,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       PopupMenuItem(
         glyph: AppGlyphs.speed,
         label: '综合选择（延迟+速度）',
+        subtitle: '（明显更好才切，每组冷却10分钟）',
         checked: ModStore.smartSelect,
         onPressed: () {
           final action = ref.read(proxiesActionProvider.notifier);
@@ -178,8 +179,6 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           version.bump();
         },
       ),
-      const PopupMenuItem(label: '明显更好才切换'),
-      const PopupMenuItem(label: '每组冷却 10 分钟'),
       PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,

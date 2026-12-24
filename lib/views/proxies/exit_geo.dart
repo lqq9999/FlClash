@@ -28,6 +28,29 @@ String _geoText(String nodeName, ExitGeo geo) {
   ].join('\n');
 }
 
+Widget _geoBody(BuildContext context, String text) {
+  final valueStyle = TextStyle(
+    color: context.colorScheme.onSurface,
+    fontWeight: FontWeight.w700,
+  );
+  final spans = <TextSpan>[];
+  final lines = text.split('\n');
+  for (var i = 0; i < lines.length; i++) {
+    if (i > 0) spans.add(const TextSpan(text: '\n'));
+    final line = lines[i];
+    final colon = line.indexOf('：');
+    if (colon < 0) {
+      spans.add(TextSpan(text: line));
+    } else {
+      spans.add(TextSpan(text: line.substring(0, colon + 1)));
+      spans.add(
+        TextSpan(text: line.substring(colon + 1), style: valueStyle),
+      );
+    }
+  }
+  return Text.rich(TextSpan(children: spans));
+}
+
 /// Real exit region of [proxy], probed through a temporary listener
 /// pinned to it, the same injection the speed test uses.
 Future<void> showExitGeo(
@@ -94,7 +117,7 @@ Future<void> showExitGeo(
                 ],
                 child: ValueListenableBuilder<String>(
                   valueListenable: body,
-                  builder: (context, text, _) => Text(text),
+                  builder: (context, text, _) => _geoBody(context, text),
                 ),
               );
             },
