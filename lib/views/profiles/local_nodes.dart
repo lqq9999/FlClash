@@ -2,6 +2,7 @@ import 'dart:async';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
+import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
@@ -9,6 +10,8 @@ import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import 'custom/custom_proxy_edit.dart';
 
 /// Pastes node links, or an airport subscription URL answering with node
 /// links. Returns a summary to show, or null when nothing was added.
@@ -157,6 +160,53 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
     }
   }
 
+  /// The full per-protocol form the custom profile editor uses, saving
+  /// back into this profile's file instead of the custom proxy library.
+  Future<void> _handleEdit(Map<String, dynamic> node) async {
+    final oldName = node['name'].toString();
+    final isSubscription =
+        widget.profileId != null &&
+        ModStore.localNodeSources.containsKey('${widget.profileId}');
+    var saved = false;
+    await showNestedFormSheet<CustomProxy>(
+      context: context,
+      profileId: null,
+      overrides: [
+        customProxyProvider.overrideWithBuild(
+          (_, _) => CustomProxy(
+            id: 1,
+            definition: Map<String, dynamic>.from(node),
+          ),
+        ),
+      ],
+      currentOf: (ref) => ref.read(customProxyProvider),
+      formBuilder: (_) => EditCustomProxyView(
+        otherNames: {
+          for (final other in _nodes ?? const <Map<String, dynamic>>[])
+            if (other['name'].toString() != oldName)
+              other['name'].toString(),
+        },
+        note: isSubscription
+            ? '这是节点订阅里的节点，刷新节点后，编辑会被订阅内容覆盖'
+            : null,
+        onSaveDefinition: (definition) async {
+          try {
+            await ref
+                .read(profilesActionProvider.notifier)
+                .updateLocalNode(oldName, definition, widget.profileId);
+            saved = true;
+            return null;
+          } catch (error) {
+            return compactError(error);
+          }
+        },
+      ),
+    );
+    if (saved) {
+      await _reload();
+    }
+  }
+
   Future<void> _handleDelete(Map<String, dynamic> node) async {
     final name = node['name'].toString();
     final res = await dialogs.showMessage(
@@ -217,11 +267,22 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
-                    trailing: IconButton(
-                      tooltip: context.appLocalizations.delete,
-                      onPressed: () => _handleDelete(node),
-                      icon: const GlyphIcon(AppGlyphs.delete),
+                    trailing: Row(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        IconButton(
+                          tooltip: context.appLocalizations.edit,
+                          onPressed: () => _handleEdit(node),
+                          icon: const GlyphIcon(AppGlyphs.edit),
+                        ),
+                        IconButton(
+                          tooltip: context.appLocalizations.delete,
+                          onPressed: () => _handleDelete(node),
+                          icon: const GlyphIcon(AppGlyphs.delete),
+                        ),
+                      ],
                     ),
+                    onPressed: () => _handleEdit(node),
                   ),
               ],
             ),

@@ -94,7 +94,21 @@ Future<bool> _handleSaveCustomProxy(
 }
 
 class EditCustomProxyView extends ConsumerStatefulWidget {
-  const EditCustomProxyView({super.key});
+  const EditCustomProxyView({
+    super.key,
+    this.onSaveDefinition,
+    this.otherNames = const {},
+    this.note,
+  });
+
+  /// When set, saving hands the definition here instead of the custom
+  /// proxy library; returns an error to show, or null once saved.
+  final Future<String?> Function(Map<String, dynamic> definition)?
+  onSaveDefinition;
+
+  final Set<String> otherNames;
+
+  final String? note;
 
   @override
   ConsumerState<EditCustomProxyView> createState() =>
@@ -198,11 +212,19 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
         ? {...definition, 'name': current.name}
         : importedCustomProxies(
             [definition],
-            groupNames: ref.read(customGroupNamesProvider).value ?? const {},
-            existing: [
-              for (final proxy in ref.read(customProxiesProvider).value ?? [])
-                if (proxy.id != current.id) proxy,
-            ],
+            groupNames: widget.onSaveDefinition == null
+                ? ref.read(customGroupNamesProvider).value ?? const {}
+                : const {},
+            existing: widget.onSaveDefinition == null
+                ? [
+                    for (final proxy
+                        in ref.read(customProxiesProvider).value ?? [])
+                      if (proxy.id != current.id) proxy,
+                  ]
+                : [
+                    for (final (index, name) in widget.otherNames.indexed)
+                      CustomProxy(id: -2 - index, definition: {'name': name}),
+                  ],
           ).single.definition;
     final next = _withShown(current.copyWith(definition: named), {
       for (final field in _shown)
@@ -632,6 +654,28 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
         .read(customProxyProvider.notifier)
         .update((state) => _withShown(state, _shown));
     try {
+      final onSaveDefinition = widget.onSaveDefinition;
+      if (onSaveDefinition != null) {
+        final definition = ref.read(customProxyProvider).definition;
+        String? error;
+        try {
+          final rejected = await ref.read(coreHandlerProvider).validateProxies(
+            [definition],
+          );
+          error = rejected[0];
+        } catch (_) {}
+        error ??= await onSaveDefinition(definition);
+        if (!mounted) return;
+        if (error == null) {
+          context.safeNestedPop();
+          return;
+        }
+        setState(() {
+          _submitted = true;
+          _coreError = error;
+        });
+        return;
+      }
       String? coreError;
       final saved = await _handleSaveCustomProxy(
         context,
@@ -660,8 +704,15 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
     final issues = [
       ...customProxyIssues(
         proxy,
-        proxies: ref.watch(customProxiesProvider).value ?? const [],
-        groupNames: ref.watch(customGroupNamesProvider).value ?? const {},
+        proxies: widget.onSaveDefinition == null
+            ? ref.watch(customProxiesProvider).value ?? const []
+            : [
+                for (final (index, name) in widget.otherNames.indexed)
+                  CustomProxy(id: -2 - index, definition: {'name': name}),
+              ],
+        groupNames: widget.onSaveDefinition == null
+            ? ref.watch(customGroupNamesProvider).value ?? const {}
+            : const {},
       ),
       if (_coreError != null) CustomIssue.coreRejected(_coreError!),
     ].where((issue) => showIncomplete || !issue.isIncomplete).toList();
@@ -740,19 +791,25 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
                     ],
                   ),
                   _buildOptions(proxy),
-                  generateSection(
-                    title: appLocalizations.action,
-                    items: [
-                      if (!_isNew)
-                        FormRow(
-                          title: appLocalizations.delete,
-                          titleStyle: TextStyle(
-                            color: context.colorScheme.error,
+                  if (widget.onSaveDefinition == null)
+                    generateSection(
+                      title: appLocalizations.action,
+                      items: [
+                        if (!_isNew)
+                          FormRow(
+                            title: appLocalizations.delete,
+                            titleStyle: TextStyle(
+                              color: context.colorScheme.error,
+                            ),
+                            onPressed: _handleDelete,
                           ),
-                          onPressed: _handleDelete,
-                        ),
-                    ],
-                  ),
+                      ],
+                    )
+                  else if (widget.note != null)
+                    generateSection(
+                      title: appLocalizations.tip,
+                      items: [FormRow(title: widget.note!)],
+                    ),
                 ],
               ),
             ],

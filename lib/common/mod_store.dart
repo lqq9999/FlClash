@@ -321,6 +321,27 @@ class ModStore {
     await _prefs?.setString('mod_included_local_nodes', json.encode(map));
   }
 
+  /// Follows a renamed node in every profile's picks.
+  static Future<void> renameIncludedLocalNode(
+    int sourceId,
+    String oldName,
+    String newName,
+  ) async {
+    await ensureLoaded();
+    final map = includedLocalNodes;
+    var changed = false;
+    for (final keys in map.values) {
+      final index = keys.indexOf('$sourceId|$oldName');
+      if (index >= 0) {
+        keys[index] = '$sourceId|$newName';
+        changed = true;
+      }
+    }
+    if (changed) {
+      await _prefs?.setString('mod_included_local_nodes', json.encode(map));
+    }
+  }
+
   // --- Where the 额外节点 group sits, per profile: null = last (the
   // default), 'first', or 'after:<group name>'. ---
   static String? includedGroupPositionOf(int? profileId) {
@@ -462,6 +483,38 @@ class ModStore {
     }
     await ensureLoaded();
     await _prefs?.setString('mod_chain_dialers', json.encode(map));
+  }
+
+  /// Follows a renamed node in [profileIds]' chain dialers.
+  static Future<void> renameChainDialerNode(
+    Set<int> profileIds,
+    String oldName,
+    String newName,
+  ) async {
+    await ensureLoaded();
+    final map = chainDialers;
+    final next = <String, String>{};
+    var changed = false;
+    for (final entry in map.entries) {
+      final split = entry.key.indexOf('|');
+      final inScope =
+          split > 0 &&
+          profileIds.contains(int.tryParse(entry.key.substring(0, split)));
+      var key = entry.key;
+      var value = entry.value;
+      if (inScope && entry.key.substring(split + 1) == oldName) {
+        key = '${entry.key.substring(0, split)}|$newName';
+        changed = true;
+      }
+      if (inScope && value == oldName) {
+        value = newName;
+        changed = true;
+      }
+      next[key] = value;
+    }
+    if (changed) {
+      await _prefs?.setString('mod_chain_dialers', json.encode(next));
+    }
   }
 
   // --- WebDAV auto backup: interval in days (0 = off) + last run millis. ---

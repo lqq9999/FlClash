@@ -355,5 +355,66 @@ void main() {
       expect(ModStore.includedLocalNodesOf(subscription.id), isEmpty);
       expect(ModStore.includedGroupPositionOf(subscription.id), isNull);
     });
+
+    test('editing keeps unshown fields and a rename keeps picks', () async {
+      const link = 'vless://id@hk.example.com:443#HK';
+      decodesTo(link, [
+        {
+          'name': 'HK',
+          'type': 'vless',
+          'server': 'hk.example.com',
+          'port': 443,
+          'uuid': 'id',
+          'network': 'ws',
+          'ws-opts': {'path': '/ws'},
+          'x-custom': 'keep',
+        },
+      ]);
+      final action = container.read(profilesActionProvider.notifier);
+      await action.addLocalNodes([link]);
+      final source = container.read(profilesProvider).single;
+      final subscription = Profile.normal(label: 'sub');
+      action.putProfile(subscription);
+      await action.setIncludedLocalNodes(subscription, {
+        ProfilesAction.includedNodeKey(source.id, 'HK'),
+      });
+      await ModStore.setChainDialer(subscription.id, 'HK', 'front');
+
+      final node = (await action.localNodes()).single;
+      await action.updateLocalNode('HK', {
+        ...node,
+        'name': 'HK2',
+        'server': 'hk2.example.com',
+        'port': 8443,
+      });
+
+      final edited = (await action.localNodes()).single;
+      expect(edited['name'], 'HK2');
+      expect(edited['server'], 'hk2.example.com');
+      expect(edited['port'], 8443);
+      expect(edited['ws-opts'], {'path': '/ws'});
+      expect(edited['x-custom'], 'keep');
+      expect(ModStore.includedLocalNodesOf(subscription.id), {
+        ProfilesAction.includedNodeKey(source.id, 'HK2'),
+      });
+      expect(ModStore.chainDialerOf(subscription.id, 'HK2'), 'front');
+      expect(
+        [
+          for (final node in await action.includedLocalNodes(subscription.id))
+            node['name'],
+        ],
+        ['HK2'],
+      );
+
+      await expectLater(
+        action.updateLocalNode('HK2', {...edited, 'name': '本地节点'}),
+        throwsA(isA<MessageException>()),
+      );
+      await expectLater(
+        action.updateLocalNode('HK2', {...edited, 'port': 70000}),
+        throwsA(isA<MessageException>()),
+      );
+      expect((await action.localNodes()).single['name'], 'HK2');
+    });
   });
 }

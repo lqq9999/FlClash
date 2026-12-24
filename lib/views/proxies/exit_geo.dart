@@ -20,11 +20,12 @@ String _geoText(String nodeName, ExitGeo geo) {
     geo.city,
   ].nonNulls.where((part) => part.isNotEmpty).join(' · ');
   final flag = flagEmoji(geo.countryCode);
+  final note = geo.countryNote == null ? '' : '（${geo.countryNote}）';
   return [
     '节点：$nodeName',
     '出口 IP：${geo.ip}',
     if (place.isNotEmpty)
-      '落地区域：${flag.isEmpty ? '' : '$flag '}$place',
+      '落地区域：${flag.isEmpty ? '' : '$flag '}$place$note',
     if (geo.isp != null) '运营商：${geo.isp}',
     if (geo.cleanliness != null)
       '干净程度：${geo.cleanliness!.label}（${geo.cleanliness!.detail}）',

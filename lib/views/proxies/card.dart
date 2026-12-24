@@ -238,7 +238,7 @@ class ProxyCard extends ConsumerWidget {
       if (!isCustomProfile && _chainEligible)
         PopupMenuItem(
           glyph: AppGlyphs.link,
-          label: '前置代理',
+          label: '添加前置代理',
           onPressed: () => _handleChain(context, ref),
         ),
       if (_speedEligible)

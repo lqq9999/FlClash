@@ -755,6 +755,110 @@ class ProfilesAction extends _$ProfilesAction {
     );
   }
 
+  static const _requiredLabels = {
+    'server': '服务器',
+    'port': '端口',
+    'password': '密码',
+    'uuid': 'UUID',
+    'cipher': '加密方式',
+    'obfs': '混淆方式',
+    'protocol': '协议',
+    'psk': 'PSK',
+    'username': '用户名',
+    'private-key': '私钥',
+    'public-key': '公钥',
+    'up': '上行带宽',
+    'down': '下行带宽',
+    'transport': '传输方式',
+    'key': '密钥',
+    'ca': 'CA 证书',
+    'network': '网络名',
+    'network-name': '网络名',
+    'peers': '节点列表',
+  };
+
+  /// Replaces one separately added node with its edited definition,
+  /// which carries every field the form did not show unchanged. A rename
+  /// carries the include picks and chain dialers over; delay and speed
+  /// caches stay under the old name and simply stop matching.
+  Future<void> updateLocalNode(
+    String oldName,
+    Map<String, dynamic> edited, [
+    int? profileId,
+  ]) async {
+    final profile = profileId == null
+        ? _localNodesProfile
+        : ref.read(profilesProvider).getProfile(profileId);
+    if (profile == null) {
+      throw const MessageException('节点不存在，可能已被删除');
+    }
+    final existing = await localNodes(profile.id);
+    final index = existing.indexWhere(
+      (proxy) => proxy['name'].toString() == oldName,
+    );
+    if (index < 0) {
+      throw const MessageException('节点不存在，可能已被删除或刷新掉了');
+    }
+    final name = edited['name']?.toString().trim() ?? '';
+    if (name.isEmpty) {
+      throw const MessageException('节点名字不能为空');
+    }
+    final taken = {
+      ...reservedCustomProxyNames,
+      localNodesLabel,
+      if (profile.label.isNotEmpty) profile.label,
+      for (var i = 0; i < existing.length; i++)
+        if (i != index) existing[i]['name'].toString(),
+    };
+    if (taken.contains(name)) {
+      throw MessageException('已经有叫「$name」的节点或策略组了，换个名字');
+    }
+    final next = {...edited, 'name': name};
+    final port = next['port'];
+    if (port != null) {
+      final parsed = port is int ? port : int.tryParse(port.toString());
+      if (parsed == null || parsed < 1 || parsed > 65535) {
+        throw const MessageException('端口要在 1-65535 之间');
+      }
+      next['port'] = parsed;
+    }
+    for (final key in CustomProxy.fromDefinition(next).requiredKeys) {
+      final value = next[key];
+      if (value == null || value.toString().trim().isEmpty) {
+        throw MessageException('「${_requiredLabels[key] ?? key}」不能为空');
+      }
+    }
+    final proxies = [...existing];
+    proxies[index] = next;
+    Future<void> save() => _saveLocalNodes(
+      profile,
+      proxies,
+      markLocal: profile.id == ModStore.localNodesProfileId,
+    );
+    if (name == oldName) {
+      await save();
+      return;
+    }
+    final affected = {
+      profile.id,
+      for (final entry in ModStore.includedLocalNodes.entries)
+        if (entry.value.contains(includedNodeKey(profile.id, oldName)))
+          ?int.tryParse(entry.key),
+    };
+    Future<void> rename(String from, String to) async {
+      await ModStore.renameIncludedLocalNode(profile.id, from, to);
+      await ModStore.renameChainDialerNode(affected, from, to);
+    }
+
+    await rename(oldName, name);
+    try {
+      await save();
+    } catch (_) {
+      await rename(name, oldName);
+      rethrow;
+    }
+  }
+
   /// Every separately added node, grouped by where it came from: the
   /// local nodes first, then each node subscription.
   Future<

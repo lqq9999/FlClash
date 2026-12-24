@@ -32,6 +32,7 @@ class ExitGeo {
     this.timezone,
     this.connectionType,
     this.cleanliness,
+    this.countryNote,
   });
 
   final String ip;
@@ -44,16 +45,104 @@ class ExitGeo {
   final String? connectionType;
   final ExitCleanliness? cleanliness;
 
-  ExitGeo withCleanliness(ExitCleanliness? value) => ExitGeo(
+  /// How the sources voted on the country, null when only one answered.
+  final String? countryNote;
+
+  ExitGeo resolved({
+    ExitCleanliness? cleanliness,
+    String? country,
+    String? countryCode,
+    String? countryNote,
+  }) => ExitGeo(
     ip: ip,
-    country: country,
-    countryCode: countryCode,
+    country: country ?? this.country,
+    countryCode: countryCode ?? this.countryCode,
     region: region,
     city: city,
     isp: isp,
     timezone: timezone,
     connectionType: connectionType,
-    cleanliness: value,
+    cleanliness: cleanliness,
+    countryNote: countryNote,
+  );
+}
+
+/// One source's country call; a failed source simply abstains.
+class CountryVote {
+  const CountryVote(this.source, this.code, this.name);
+
+  final String source;
+  final String? code;
+  final String? name;
+}
+
+class CountryResolution {
+  const CountryResolution(this.code, this.name, this.note);
+
+  final String? code;
+  final String? name;
+  final String? note;
+}
+
+String? _countryCode(String? code) {
+  final value = code?.trim().toUpperCase() ?? '';
+  if (value.length != 2 || value == 'ZZ') return null;
+  return value.codeUnits.every((unit) => unit >= 0x41 && unit <= 0x5A)
+      ? value
+      : null;
+}
+
+/// Most votes win; a tie keeps the geo source's country.
+CountryResolution resolveCountry(List<CountryVote> votes, String? fallback) {
+  final valid = [
+    for (final vote in votes)
+      if (_countryCode(vote.code) != null)
+        CountryVote(vote.source, _countryCode(vote.code), vote.name),
+  ];
+  if (valid.isEmpty) return const CountryResolution(null, null, null);
+  final counts = <String, int>{};
+  for (final vote in valid) {
+    counts[vote.code!] = (counts[vote.code!] ?? 0) + 1;
+  }
+  final order = counts.keys.toList();
+  final ranked = counts.entries.toList()
+    ..sort((a, b) {
+      final byCount = b.value.compareTo(a.value);
+      return byCount != 0
+          ? byCount
+          : order.indexOf(a.key).compareTo(order.indexOf(b.key));
+    });
+  final tied = ranked.length > 1 && ranked[0].value == ranked[1].value;
+  final winner = tied
+      ? _countryCode(fallback) ?? ranked[0].key
+      : ranked[0].key;
+  String nameOf(String code) {
+    for (final vote in valid) {
+      if (vote.code == code && vote.name != null) return vote.name!;
+    }
+    return code;
+  }
+  final total = valid.length;
+  if (total == 1) {
+    return CountryResolution(winner, nameOf(winner), null);
+  }
+  if (ranked.length == 1) {
+    return CountryResolution(winner, nameOf(winner), '$total 家一致');
+  }
+  if (tied) {
+    final split = [
+      for (final entry in ranked) '${nameOf(entry.key)} ${entry.value} 家',
+    ].join('，');
+    return CountryResolution(winner, nameOf(winner), '各家说法不一：$split');
+  }
+  final dissent = [
+    for (final vote in valid)
+      if (vote.code != winner) '${vote.source} 说是 ${nameOf(vote.code!)}',
+  ].join('，');
+  return CountryResolution(
+    winner,
+    nameOf(winner),
+    '$total 家里 ${ranked[0].value} 家说是 ${nameOf(winner)}，$dissent',
   );
 }
 
@@ -129,9 +218,8 @@ class RiskVotes {
   final bool isMobile;
 }
 
-/// One source alone misjudges often, so proxy needs two votes to convict
-/// and datacenter needs two of three; no votes at all falls back to the
-/// ipwho.is connection type, and no basis at all hides the line.
+/// Proxy needs a majority of at least two votes to convict and
+/// datacenter a majority; no votes falls back to connection type.
 ExitCleanliness? gradeCleanliness(RiskVotes votes, String? connectionType) {
   final risk = votes.riskScore;
   if (votes.proxySources == 0 && risk == null) {
@@ -142,12 +230,12 @@ ExitCleanliness? gradeCleanliness(RiskVotes votes, String? connectionType) {
       _ => null,
     };
   }
-  final datacenter =
-      votes.datacenterVotes >= 2 ||
-      (votes.datacenterSources == 1 && votes.datacenterVotes == 1);
-  final grade = votes.proxyVotes >= 2 || (risk != null && risk >= 50)
+  final datacenter = votes.datacenterVotes * 2 > votes.datacenterSources;
+  final proxyMajority =
+      votes.proxyVotes >= 2 && votes.proxyVotes * 2 > votes.proxySources;
+  final grade = proxyMajority || (risk != null && risk >= 50)
       ? CleanlinessGrade.dirty
-      : datacenter || votes.proxyVotes == 1 || (risk != null && risk >= 20)
+      : datacenter || votes.proxyVotes >= 1 || (risk != null && risk >= 20)
           ? CleanlinessGrade.fair
           : CleanlinessGrade.clean;
   final marked = votes.proxyVotes > 0
@@ -239,9 +327,9 @@ Future<ExitGeoResult> _queryGeoSource(
 
 bool _flag(Object? value) => value == true || value == 'true';
 
-/// Three free risk sources in parallel, queried by IP so an exit that
-/// rotates mid-check cannot change the subject; failures abstain.
-Future<RiskVotes> _fetchRiskVotes(
+/// Six free sources in parallel by IP; failures abstain. ident.me only
+/// answers for the caller, so its reply must name the same exit IP.
+Future<(RiskVotes, List<CountryVote>)> _fetchRiskVotes(
   int port,
   String ip,
   String? connectionType,
@@ -258,7 +346,8 @@ Future<RiskVotes> _fetchRiskVotes(
     ),
     _fetchJson(
       port,
-      'http://ip-api.com/json/$encoded?fields=status,proxy,hosting,mobile',
+      'http://ip-api.com/json/$encoded'
+      '?fields=status,country,countryCode,proxy,hosting,mobile',
       isCancelled,
       timeout,
     ),
@@ -268,6 +357,19 @@ Future<RiskVotes> _fetchRiskVotes(
       isCancelled,
       timeout,
     ),
+    _fetchJson(
+      port,
+      'https://iplocate.io/api/lookup/$encoded',
+      isCancelled,
+      timeout,
+    ),
+    _fetchJson(
+      port,
+      'https://proxycheck.io/v3/$encoded',
+      isCancelled,
+      timeout,
+    ),
+    _fetchJson(port, 'https://v4.ident.me/json', isCancelled, timeout),
   ]);
   var proxyVotes = 0;
   var proxySources = 0;
@@ -275,8 +377,17 @@ Future<RiskVotes> _fetchRiskVotes(
   var datacenterSources = connectionType == null ? 0 : 1;
   int? riskScore;
   var isMobile = false;
+  final countryVotes = <CountryVote>[];
   final ipQuery = results[0].$1;
   if (ipQuery != null) {
+    final location = _object(ipQuery['location']);
+    countryVotes.add(
+      CountryVote(
+        'ipquery.io',
+        _text(location['country_code']),
+        _text(location['country']),
+      ),
+    );
     final risk = _object(ipQuery['risk']);
     if (risk.isNotEmpty) {
       proxySources++;
@@ -294,6 +405,13 @@ Future<RiskVotes> _fetchRiskVotes(
   }
   final ipApi = results[1].$1;
   if (ipApi != null && ipApi['status'] == 'success') {
+    countryVotes.add(
+      CountryVote(
+        'ip-api.com',
+        _text(ipApi['countryCode']),
+        _text(ipApi['country']),
+      ),
+    );
     proxySources++;
     datacenterSources++;
     if (_flag(ipApi['proxy'])) proxyVotes++;
@@ -302,10 +420,72 @@ Future<RiskVotes> _fetchRiskVotes(
   }
   final ip2Location = results[2].$1;
   if (ip2Location != null && ip2Location.containsKey('is_proxy')) {
+    countryVotes.add(
+      CountryVote(
+        'ip2location.io',
+        _text(ip2Location['country_code']),
+        _text(ip2Location['country_name']),
+      ),
+    );
     proxySources++;
     if (_flag(ip2Location['is_proxy'])) proxyVotes++;
   }
-  return RiskVotes(
+  final ipLocate = results[3].$1;
+  if (ipLocate != null && ipLocate['privacy'] is Map<String, dynamic>) {
+    countryVotes.add(
+      CountryVote(
+        'iplocate.io',
+        _text(ipLocate['country_code']),
+        _text(ipLocate['country']),
+      ),
+    );
+    final privacy = _object(ipLocate['privacy']);
+    proxySources++;
+    datacenterSources++;
+    if (_flag(privacy['is_proxy']) ||
+        _flag(privacy['is_vpn']) ||
+        _flag(privacy['is_tor'])) {
+      proxyVotes++;
+    }
+    if (_flag(privacy['is_hosting']) ||
+        _object(ipLocate['asn'])['type'] == 'hosting') {
+      datacenterVotes++;
+    }
+  }
+  final proxyCheck = results[4].$1;
+  if (proxyCheck != null &&
+      (proxyCheck['status'] == 'ok' || proxyCheck['status'] == 'warning') &&
+      proxyCheck[ip] is Map<String, dynamic>) {
+    final result = _object(proxyCheck[ip]);
+    final location = _object(result['location']);
+    countryVotes.add(
+      CountryVote(
+        'proxycheck.io',
+        _text(location['country_code']),
+        _text(location['country_name']),
+      ),
+    );
+    final detections = _object(result['detections']);
+    final network = _object(result['network']);
+    proxySources++;
+    datacenterSources++;
+    if (_flag(detections['proxy']) ||
+        _flag(detections['vpn']) ||
+        _flag(detections['tor'])) {
+      proxyVotes++;
+    }
+    if (_flag(detections['hosting']) || network['type'] == 'Hosting') {
+      datacenterVotes++;
+    }
+    isMobile = isMobile || network['type'] == 'Wireless';
+  }
+  final identMe = results[5].$1;
+  if (identMe != null && identMe['ip'] == ip && identMe['type'] is String) {
+    datacenterSources++;
+    if (identMe['type'] == 'hosting') datacenterVotes++;
+    isMobile = isMobile || identMe['type'] == 'mobile';
+  }
+  final votes = RiskVotes(
     proxyVotes: proxyVotes,
     proxySources: proxySources,
     datacenterVotes: datacenterVotes,
@@ -313,6 +493,7 @@ Future<RiskVotes> _fetchRiskVotes(
     riskScore: riskScore,
     isMobile: isMobile,
   );
+  return (votes, countryVotes);
 }
 
 /// Exit geo through the loopback listener on [port]: ipwho.is first,
@@ -329,15 +510,26 @@ Future<ExitGeoResult> fetchExitGeo(
     if (result.geo != null) {
       final geo = result.geo!;
       if (isCancelled()) return const ExitGeoResult.stopped();
-      final votes = await _fetchRiskVotes(
+      final (votes, countryVotes) = await _fetchRiskVotes(
         port,
         geo.ip,
         geo.connectionType,
         isCancelled,
       );
       if (isCancelled()) return const ExitGeoResult.stopped();
+      final allVotes = [
+        if (!countryVotes.any((vote) => vote.source == name))
+          CountryVote(name, geo.countryCode, geo.country),
+        ...countryVotes,
+      ];
+      final country = resolveCountry(allVotes, geo.countryCode);
       return ExitGeoResult.success(
-        geo.withCleanliness(gradeCleanliness(votes, geo.connectionType)),
+        geo.resolved(
+          cleanliness: gradeCleanliness(votes, geo.connectionType),
+          country: country.name,
+          countryCode: country.code,
+          countryNote: country.note,
+        ),
       );
     }
     if (firstFailure == null) {
