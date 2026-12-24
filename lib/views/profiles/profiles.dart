@@ -49,7 +49,7 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
   Future<void> _update() =>
       ref.read(profilesActionProvider.notifier).updateProfiles();
 
-  List<IconButtonData> _buildActions(List<Profile> profiles, bool mobile) {
+  List<IconButtonData> _buildActions(List<Profile> profiles) {
     final resources = IconButtonData(
       glyph: AppGlyphs.resourceBox,
       onPressed: () =>
@@ -60,12 +60,11 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
       return [resources];
     }
     return [
-      if (!mobile)
-        IconButtonData(
-          glyph: AppGlyphs.sync,
-          tooltip: context.appLocalizations.update,
-          onPressed: _update,
-        ),
+      IconButtonData(
+        glyph: AppGlyphs.sync,
+        tooltip: context.appLocalizations.update,
+        onPressed: _update,
+      ),
       IconButtonData(
         glyph: AppGlyphs.sort,
         onPressed: () {
@@ -102,13 +101,20 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
         final state = ref.watch(profilesStateProvider);
         final spacing = cardSpacingOf(context, ref.watch(viewModeProvider));
         final picker = widget.picker;
+        final profiles = picker
+            ? state.profiles
+                  .where(
+                    (profile) => !ModStore.isLocalNodesProfileId(profile.id),
+                  )
+                  .toList()
+            : state.profiles;
         final isMobile =
             getViewMode(MediaQuery.sizeOf(context).width) == ViewMode.mobile;
-        final refresh = !picker && state.profiles.isNotEmpty;
+        final refresh = !picker && profiles.isNotEmpty;
         final refreshing =
             refresh && ref.watch(loadingProvider(LoadingTag.profilesRefresh));
         final grid = _ProfilesGrid(
-          profiles: state.profiles,
+          profiles: profiles,
           currentProfileId: state.currentProfileId,
           spacing: spacing,
           picker: picker,
@@ -120,12 +126,12 @@ class _ProfilesViewState extends ConsumerState<ProfilesView> {
           title: appLocalizations.profiles,
           iconActions: picker
               ? const []
-              : _buildActions(state.profiles, isMobile),
+              : _buildActions(state.profiles),
           actions: state.profiles.isEmpty || picker
               ? null
               : [_addButton(isMobile)],
           body: NullStatusSwitcher(
-            isEmpty: state.profiles.isEmpty,
+            isEmpty: profiles.isEmpty,
             nullStatus: NullStatus(
               label: appLocalizations.nullTip(appLocalizations.profiles),
               description: appLocalizations.nullProfileDesc,
@@ -262,6 +268,7 @@ class _ProfilesGridState extends ConsumerState<_ProfilesGrid> {
         key: ValueKey(profile.id),
         profile: profile,
         groupValue: widget.currentProfileId,
+        picker: widget.picker,
         onChanged: (profileId) {
           ref.read(currentProfileIdProvider.notifier).value = profileId;
         },
@@ -317,12 +324,14 @@ class ProfileItem extends ConsumerWidget {
   final Profile profile;
   final int? groupValue;
   final void Function(int? value) onChanged;
+  final bool picker;
 
   const ProfileItem({
     super.key,
     required this.profile,
     required this.groupValue,
     required this.onChanged,
+    this.picker = false,
   });
 
   Future<void> _handleDeleteProfile(BuildContext context, WidgetRef ref) async {
@@ -438,6 +447,13 @@ class ProfileItem extends ConsumerWidget {
     }
   }
 
+  void _openLocalNodes(BuildContext context) {
+    BaseNavigator.push(
+      context,
+      LocalNodesView(profileId: profile.id, title: profile.realLabel),
+    );
+  }
+
   List<PopupMenuItem> _menuItems(BuildContext context, WidgetRef ref) {
     final appLocalizations = context.appLocalizations;
     final isUrl = profile.type == ProfileType.url;
@@ -450,15 +466,7 @@ class ProfileItem extends ConsumerWidget {
         PopupMenuItem(
           glyph: AppGlyphs.proxies,
           label: '管理节点',
-          onPressed: () {
-            BaseNavigator.push(
-              context,
-              LocalNodesView(
-                profileId: profile.id,
-                title: profile.realLabel,
-              ),
-            );
-          },
+          onPressed: () => _openLocalNodes(context),
         ),
         if (ref
                 .read(profilesActionProvider.notifier)
@@ -585,7 +593,9 @@ class ProfileItem extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final isUpdating = ref.watch(isUpdatingProvider(profile.updatingKey));
     final subscriptionInfo = _subscriptionInfo;
-    final isSelected = profile.id == groupValue;
+    final isLocalNodes = ModStore.isLocalNodesProfileId(profile.id);
+    final isSelected = profile.id == groupValue && !isLocalNodes;
+    final opensLocalNodes = !picker && isLocalNodes;
     return ContextMenuRegion(
       menuBuilder: isUpdating ? null : (context) => _menuItems(context, ref),
       child: Card(
@@ -593,7 +603,11 @@ class ProfileItem extends ConsumerWidget {
         radius: AppCorner.xl,
         isSelected: isSelected,
         onPressed: () {
-          onChanged(profile.id);
+          if (opensLocalNodes) {
+            _openLocalNodes(context);
+          } else {
+            onChanged(profile.id);
+          }
         },
         child: ListItem(
           key: Key(profile.id.toString()),

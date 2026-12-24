@@ -538,21 +538,28 @@ class SetupAction extends _$SetupAction
     }
     final sync = ref.read(coreStateSyncProvider);
     final token = sync.patchStarted();
-    final seq = await _core.updateConfig(
-      configPatchOf(
-        _applier.effectivePatchConfig(
-          ref.read(patchClashConfigProvider),
-          session,
+    final int seq;
+    try {
+      seq = await _core.updateConfig(
+        configPatchOf(
+          _applier.effectivePatchConfig(
+            ref.read(patchClashConfigProvider),
+            session,
+          ),
+          authentication: ref
+              .read(networkSettingProvider)
+              .authentication
+              .credentials,
+          hostCredential: ref.read(hostCredentialProvider),
+          options: ref.read(coreOptionsProvider),
         ),
-        authentication: ref
-            .read(networkSettingProvider)
-            .authentication
-            .credentials,
-        hostCredential: ref.read(hostCredentialProvider),
-        options: ref.read(coreOptionsProvider),
-      ),
-      generation: session?.connectionGeneration,
-    );
+        generation: session?.connectionGeneration,
+      );
+    } on CoreMethodException catch (error) {
+      if (error.code != 'conflict') rethrow;
+      sync.patched(token, -1);
+      return SetupResult.applied;
+    }
     sync.patched(token, seq);
     return SetupResult.applied;
   }
@@ -734,12 +741,15 @@ class SetupAction extends _$SetupAction
     if (profileId == null) return null;
     final profiles = ref.read(profilesProvider);
     if (profiles.isEmpty) return null;
-    final fallback = profiles.first;
+    final fallback = profiles
+        .where((profile) => !ModStore.isLocalNodesProfileId(profile.id))
+        .firstOrNull;
     commonPrint.log(
-      'profile $profileId is missing, falling back to ${fallback.id}',
+      'profile $profileId is missing or node-only, '
+      'falling back to ${fallback?.id}',
       logLevel: LogLevel.warning,
     );
-    ref.read(currentProfileIdProvider.notifier).value = fallback.id;
+    ref.read(currentProfileIdProvider.notifier).value = fallback?.id;
     return fallback;
   }
 }

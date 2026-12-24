@@ -100,15 +100,13 @@ Future<void> _openProgressDialog(_SpeedSession session) async {
           }
           return AlertDialog(
             title: '速度测速',
-            actions: [
-              ValueListenableBuilder<bool>(
-                valueListenable: session.stopping,
-                builder: (context, isStopping, _) => TextButton(
-                  onPressed: isStopping ? null : session.requestStop,
-                  child: Text(isStopping ? '正在停止…' : '停止'),
-                ),
+            trailing: ValueListenableBuilder<bool>(
+              valueListenable: session.stopping,
+              builder: (context, isStopping, _) => TextButton(
+                onPressed: isStopping ? null : session.requestStop,
+                child: Text(isStopping ? '正在停止…' : '停止'),
               ),
-            ],
+            ),
             child: ValueListenableBuilder<String>(
               valueListenable: session.progress,
               builder: (context, text, _) => Text(text),

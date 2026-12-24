@@ -2799,6 +2799,42 @@ void main() {
       );
     });
 
+    test('a patch before the first apply stays silent', () async {
+      loadAppLocalizations(const Locale('en'));
+      final printed = <String>[];
+      final previousPrint = debugPrint;
+      debugPrint = (message, {wrapWidth}) => printed.add(message ?? '');
+      addTearDown(() => debugPrint = previousPrint);
+      final mocks = coreMocks();
+      when(() => mocks.api.patchConfig(any())).thenThrow(
+        const CoreMethodException(
+          code: 'conflict',
+          message: 'config.apply has not run',
+        ),
+      );
+      final scopedAction = TestSetupAction();
+      final scoped = ProviderContainer(
+        overrides: [
+          profilesProvider.overrideWith(TestProfiles.new),
+          setupActionProvider.overrideWith(() => scopedAction),
+          coreHandlerProvider.overrideWithValue(mocks.controller),
+        ],
+      );
+      addTearDown(scoped.dispose);
+      scoped.read(setupActionProvider.notifier);
+      Iterable<String> banners() =>
+          printed.where((line) => line.contains('banner:'));
+
+      await scopedAction.updateConfig();
+      expect(banners(), isEmpty);
+
+      when(() => mocks.api.patchConfig(any())).thenThrow(
+        const CoreMethodException(code: 'internal', message: 'boom'),
+      );
+      await scopedAction.updateConfig();
+      expect(banners(), hasLength(1));
+    });
+
     Future<ConfigPatch> updateWith(PatchClashConfig patchConfig) async {
       final mocks = coreMocks();
       when(() => mocks.api.patchConfig(any())).thenAnswer((_) async => 1);
@@ -2893,6 +2929,26 @@ void main() {
 
       expect(recovered?.id, profile.id);
       expect(scoped.read(currentProfileIdProvider), profile.id);
+    });
+
+    test('a node-only current profile falls back to a normal one', () async {
+      await mockPreferences();
+      await ModStore.ensureLoaded();
+      await ModStore.setLocalNodesProfileId(2);
+      addTearDown(() async {
+        await ModStore.setLocalNodesProfileId(null);
+        await mockPreferences();
+      });
+      final normal = Profile.normal(label: 'p').copyWith(id: 1);
+      final local = Profile.normal(label: 'local').copyWith(id: 2);
+      final scoped = buildScoped([local, normal], 2);
+
+      final recovered = scoped
+          .read(setupActionProvider.notifier)
+          .recoverMissingProfile();
+
+      expect(recovered?.id, normal.id);
+      expect(scoped.read(currentProfileIdProvider), normal.id);
     });
 
     test('no profiles keeps the stored id untouched', () {

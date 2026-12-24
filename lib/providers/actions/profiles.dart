@@ -53,6 +53,7 @@ class ProfilesAction extends _$ProfilesAction {
     if (currentProfileId == id) {
       ref.read(currentProfileIdProvider.notifier).value = ref
           .read(profilesProvider)
+          .where((profile) => !ModStore.isLocalNodesProfileId(profile.id))
           .firstOrNull
           ?.id;
     }
@@ -62,9 +63,11 @@ class ProfilesAction extends _$ProfilesAction {
     return _core.validateConfigWithData(data);
   }
 
-  void putProfile(Profile profile) {
+  void putProfile(Profile profile, {bool selectIfMissing = true}) {
     ref.read(profilesProvider.notifier).put(profile);
+    if (!selectIfMissing) return;
     if (ref.read(currentProfileIdProvider) != null) return;
+    if (ModStore.isLocalNodesProfileId(profile.id)) return;
     ref.read(currentProfileIdProvider.notifier).value = profile.id;
   }
 
@@ -518,8 +521,7 @@ class ProfilesAction extends _$ProfilesAction {
   static const localNodesLabel = '本地节点';
 
   bool isLocalNodesProfile(Profile profile) =>
-      profile.id == ModStore.localNodesProfileId ||
-      ModStore.localNodeSources.containsKey('${profile.id}');
+      ModStore.isLocalNodesProfileId(profile.id);
 
   String? localNodeSourceUrl(Profile profile) =>
       ModStore.localNodeSources['${profile.id}'];
@@ -570,7 +572,7 @@ class ProfilesAction extends _$ProfilesAction {
       utf8.encode(config),
       validate: (path, _) => _core.validateConfig(path),
     );
-    putProfile(saved);
+    putProfile(saved, selectIfMissing: false);
     if (markLocal) {
       await ModStore.setLocalNodesProfileId(saved.id);
     }

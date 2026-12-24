@@ -190,8 +190,14 @@ class SetupConfigApplier {
   }
 
   Future<Profile?> _refreshCurrentProfile() async {
-    Profile? current() =>
-        _ref.read(currentProfileProvider) ?? _recoverMissing();
+    Profile? current() {
+      final profile = _ref.read(currentProfileProvider);
+      if (profile != null && !ModStore.isLocalNodesProfileId(profile.id)) {
+        return profile;
+      }
+      return _recoverMissing();
+    }
+
     final profile = current();
     if (profile == null) return null;
     // A refresh failure is surfaced by safeRun; setup keeps the old profile.

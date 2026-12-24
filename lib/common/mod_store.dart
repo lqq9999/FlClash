@@ -263,6 +263,10 @@ class ModStore {
     }
   }
 
+  static bool isLocalNodesProfileId(int? id) =>
+      id != null &&
+      (id == localNodesProfileId || localNodeSources.containsKey('$id'));
+
   // --- Source URL of a node subscription profile, by profile id. ---
   static Map<String, String> get localNodeSources {
     final raw = _prefs?.getString('mod_local_node_sources');
