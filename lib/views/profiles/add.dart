@@ -4,6 +4,7 @@ import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/pages/scan.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/views/profiles/custom/custom.dart';
 import 'package:fl_clash/views/profiles/local_nodes.dart';
@@ -116,6 +117,18 @@ class AddProfileMenu extends ConsumerWidget {
     }
   }
 
+  Future<void> _toAddBuiltin(WidgetRef ref) async {
+    final label = await globalState.safeRun(
+      () => ref.read(profilesActionProvider.notifier).addBuiltinProfile(),
+    );
+    if (label != null) {
+      dialogs.showBanner(
+        '已添加「$label」，长按它勾选包含额外节点，选中就能用',
+        level: BannerLevel.success,
+      );
+    }
+  }
+
   void _toAddCustom(BuildContext context, WidgetRef ref) {
     final profileId = ref
         .read(profilesActionProvider.notifier)
@@ -149,6 +162,11 @@ class AddProfileMenu extends ConsumerWidget {
             glyph: AppGlyphs.cloudDownload,
             label: appLocalizations.link,
             onPressed: () => _toAdd(context, ref),
+          ),
+          PopupMenuItem(
+            glyph: AppGlyphs.profiles,
+            label: '添加内置保底配置文件',
+            onPressed: () => _toAddBuiltin(ref),
           ),
           if (system.isTV)
             PopupMenuItem(

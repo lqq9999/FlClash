@@ -256,6 +256,17 @@ class ProfilesAction extends _$ProfilesAction {
     }
   }
 
+  /// Adds the built-in fallback config as a new file profile and returns
+  /// the label it landed under; a taken label gets a numeric suffix.
+  Future<String> addBuiltinProfile() async {
+    final profile = await Profile.normal(label: builtinProfileLabel).saveFile(
+      utf8.encode(builtinProfileYaml),
+      validate: _validateProfile,
+    );
+    putProfile(profile);
+    return ref.read(profilesProvider.notifier).labeled(profile).realLabel;
+  }
+
   int addCustomProfile(String label) {
     final profile = Profile.custom(label: label);
     putProfile(profile);
