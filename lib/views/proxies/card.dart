@@ -272,6 +272,12 @@ class ProxyCard extends ConsumerWidget {
           overflow: TextOverflow.ellipsis,
           color: context.colorScheme.onSurface.opacity80,
         );
+    final chainStyle = AppTextStyle.caption1
+        .of(context)
+        .copyWith(
+          overflow: TextOverflow.ellipsis,
+          color: context.colorScheme.onSurface.opacity80,
+        );
     final details = isLoose
         ? Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -300,23 +306,8 @@ class ProxyCard extends ConsumerWidget {
               children: [
                 Flexible(
                   flex: 1,
-                  child: Consumer(
-                    builder: (context, ref, _) {
-                      ref.watch(chainDialersVersionProvider);
-                      final target = ModStore.chainDialerOf(
-                        ref.watch(currentProfileIdProvider),
-                        proxy.name,
-                      );
-                      return TooltipText(
-                        text: Text(
-                          target == null
-                              ? proxy.type
-                              : '${proxy.type} ⛓$target',
-                          maxLines: 1,
-                          style: typeStyle,
-                        ),
-                      );
-                    },
+                  child: TooltipText(
+                    text: Text(proxy.type, maxLines: 1, style: typeStyle),
                   ),
                 ),
                 _SpeedText(proxy: proxy, groupName: groupName),
@@ -372,7 +363,9 @@ class ProxyCard extends ConsumerWidget {
                       const SelectionBadge(),
                   ],
                 ),
-                const SizedBox(height: 8),
+                const SizedBox(height: 2),
+                _ChainLine(proxy: proxy, style: chainStyle),
+                const SizedBox(height: 2),
                 details,
               ],
             ),
@@ -399,19 +392,43 @@ class _ProxyDesc extends ConsumerWidget {
             ).select((state) => state.proxyName),
           )
         : proxy.name;
+    final base = nodeName == proxy.name
+        ? proxy.type
+        : '${proxy.type}($nodeName)';
+    return EmojiText(
+      base,
+      maxLines: 1,
+      overflow: TextOverflow.ellipsis,
+      style: style,
+    );
+  }
+}
+
+class _ChainLine extends ConsumerWidget {
+  const _ChainLine({required this.proxy, required this.style});
+
+  final Proxy proxy;
+  final TextStyle style;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(chainDialersVersionProvider);
     final target = ModStore.chainDialerOf(
       ref.watch(currentProfileIdProvider),
       proxy.name,
     );
-    final base = nodeName == proxy.name
-        ? proxy.type
-        : '${proxy.type}($nodeName)';
-    return EmojiText(
-      target == null ? base : '$base ⛓$target',
-      maxLines: 1,
-      overflow: TextOverflow.ellipsis,
-      style: style,
+    final height = globalState.measure.textHeight(AppTextStyle.caption1);
+    if (target == null) {
+      return SizedBox(height: height);
+    }
+    return SizedBox(
+      height: height,
+      child: EmojiText(
+        '⛓ $target',
+        maxLines: 1,
+        overflow: TextOverflow.ellipsis,
+        style: style,
+      ),
     );
   }
 }

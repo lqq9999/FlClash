@@ -30,7 +30,9 @@ double getItemHeight(ProxyCardType proxyCardType) {
       16 +
       measure.textHeight(AppTextStyle.subheadline) * 2 +
       measure.textHeight(AppTextStyle.footnote) +
-      8 +
+      measure.textHeight(AppTextStyle.caption1) +
+      2 +
+      2 +
       4;
   return switch (proxyCardType) {
     ProxyCardType.loose =>
