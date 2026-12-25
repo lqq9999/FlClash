@@ -253,6 +253,13 @@ class SetupProfileBuilder {
         ' config.proxies.push(p); });'
         ' }',
       )
+      ..writeln(
+        '  if (config && __included.concat(__probe).some(function (node) {'
+        ' return node && node.type === "wireguard" &&'
+        ' ((typeof node.ipv6 === "string" && node.ipv6.indexOf(":") >= 0) ||'
+        ' (typeof node.ip === "string" && node.ip.indexOf(":") >= 0)); }))'
+        ' config.ipv6 = true;',
+      )
       ..writeln('  var __dialers = ${json.encode(dialers)};')
       ..writeln(
         '  if (config && Array.isArray(config.proxies)) {'
@@ -422,7 +429,14 @@ class SetupProfileBuilder {
     for (final node in ModStore.probeNodes) {
       proxies.add({...node}..remove('dialer-proxy'));
     }
+    final wireGuardIpv6 = [...included, ...ModStore.probeNodes].any(
+      (node) =>
+          node['type'] == 'wireguard' &&
+          ('${node['ipv6'] ?? ''}'.contains(':') ||
+              '${node['ip'] ?? ''}'.contains(':')),
+    );
     final text = await encodeYamlTask({
+      if (wireGuardIpv6) 'ipv6': true,
       'proxies': [
         for (final proxy in proxies) normalizeWireGuardProxy(proxy),
       ],
