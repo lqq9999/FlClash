@@ -49,7 +49,17 @@ Map<String, dynamic>? parseWireGuardLink(String link) {
     'psk',
   ]);
   if (preSharedKey != null) proxy['pre-shared-key'] = preSharedKey;
-  final addresses = _list(param(['address', 'addresses', 'ip', 'ips']));
+  final addresses = _list(
+    param([
+      'address',
+      'addresses',
+      'local-address',
+      'interface-address',
+      'ip',
+      'ips',
+      'ipv4',
+    ]),
+  );
   for (final address in addresses) {
     proxy[address.contains(':') ? 'ipv6' : 'ip'] = address;
   }
@@ -103,23 +113,57 @@ Map<String, dynamic>? parseWireGuardLink(String link) {
 /// misplaced duplicate; other types and fields pass through untouched.
 Map<String, dynamic> normalizeWireGuardProxy(Map<String, dynamic> proxy) {
   if (proxy['type'] != 'wireguard') return proxy;
-  final ip = proxy['ip'] is String ? (proxy['ip'] as String).trim() : '';
-  final ipv6 = proxy['ipv6'] is String
-      ? (proxy['ipv6'] as String).trim()
-      : '';
+  String text(Object? value) => value is String ? value.trim() : '';
+  List<String> addresses(Object? value) => switch (value) {
+    String s => s.split(RegExp(r'[,\s]+')).where((e) => e.isNotEmpty).toList(),
+    List l => [for (final e in l) ...addresses(e)],
+    _ => const [],
+  };
+  const aliases = [
+    'address',
+    'addresses',
+    'local-address',
+    'interface-address',
+    'ipv4',
+  ];
+  final alias = [for (final key in aliases) ...addresses(proxy[key])];
+  var ip = text(proxy['ip']);
+  var ipv6 = text(proxy['ipv6']);
+  if (ip.isEmpty && addresses(proxy['ip']).isNotEmpty) {
+    ip = addresses(proxy['ip']).first;
+  }
+  if (ipv6.isEmpty && addresses(proxy['ipv6']).isNotEmpty) {
+    ipv6 = addresses(proxy['ipv6']).first;
+  }
+  if (ip.isEmpty) {
+    ip = alias.firstWhere((e) => !e.contains(':'), orElse: () => '');
+  }
+  if (ipv6.isEmpty) {
+    ipv6 = alias.firstWhere((e) => e.contains(':'), orElse: () => '');
+  }
   final ipIsV6 = ip.contains(':');
   final ipv6IsV4 = ipv6.contains('.') && !ipv6.contains(':');
-  if (!ipIsV6 && !ipv6IsV4) return proxy;
+  final crossed = ipIsV6 || ipv6IsV4;
+  final filled =
+      (ip.isNotEmpty && proxy['ip'] != ip) ||
+      (ipv6.isNotEmpty && proxy['ipv6'] != ipv6);
+  if (!crossed && !filled && alias.isEmpty) return proxy;
   final next = {...proxy};
+  for (final key in aliases) {
+    next.remove(key);
+  }
   if (ipIsV6 && ipv6IsV4) {
     next['ip'] = ipv6;
     next['ipv6'] = ip;
   } else if (ipIsV6) {
     if (ipv6.isEmpty) next['ipv6'] = ip;
     next.remove('ip');
-  } else {
+  } else if (ipv6IsV4) {
     if (ip.isEmpty) next['ip'] = ipv6;
     next.remove('ipv6');
+  } else {
+    if (ip.isNotEmpty) next['ip'] = ip;
+    if (ipv6.isNotEmpty) next['ipv6'] = ipv6;
   }
   return next;
 }

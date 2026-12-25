@@ -142,6 +142,23 @@ void main() {
       expect(normalizeWireGuardProxy(odd), same(odd));
     });
 
+    test('normalize reads local address aliases', () {
+      final proxy = normalizeWireGuardProxy({
+        'type': 'wireguard',
+        'address': ['172.16.0.2/32', 'fd01::2/128'],
+      });
+      expect(proxy['ip'], '172.16.0.2/32');
+      expect(proxy['ipv6'], 'fd01::2/128');
+      expect(proxy.containsKey('address'), isFalse);
+      final local = normalizeWireGuardProxy({
+        'type': 'wireguard',
+        'local-address': '172.16.0.3/32',
+      });
+      expect(local['ip'], '172.16.0.3/32');
+      final none = {'type': 'wireguard', 'server': 'wg.example.com'};
+      expect(normalizeWireGuardProxy(none), same(none));
+    });
+
     test('yaml extraction normalizes a wireguard node', () {
       final result = extractNodes('''
 proxies:
