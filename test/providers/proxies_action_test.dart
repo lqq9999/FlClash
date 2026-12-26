@@ -264,6 +264,69 @@ void main() {
       ]);
     });
 
+    test(
+      'a kernel push mid delay test updates the pick, not the order',
+      () async {
+        final container = _delayContainer(buildContainer);
+        told(
+          container,
+          listingOf('Auto', ['Slow', 'Fast', 'Mid'], type: 'URLTest'),
+        );
+        container
+            .read(proxiesStyleSettingProvider.notifier)
+            .update((state) => state.copyWith(sortType: ProxiesSortType.delay));
+        container.read(delayDataSourceProvider.notifier)
+          ..setDelay(const Delay(url: _testUrl, name: 'Slow', value: 300))
+          ..setDelay(const Delay(url: _testUrl, name: 'Fast', value: 40))
+          ..setDelay(const Delay(url: _testUrl, name: 'Mid', value: 100));
+        final action = actionOf(container);
+        await action.updateGroups();
+        List<String> order() => [
+          for (final proxy in container.read(groupsProvider).single.all)
+            proxy.name,
+        ];
+        expect(order(), ['Fast', 'Mid', 'Slow']);
+
+        final probes = _stubProbes(mocks.api);
+        final run = action.delayTest(container.read(groupsProvider).single.all);
+        await pumpEventQueue();
+        probes.firstWhere((probe) => probe.name == 'Slow').answer(10);
+        await pumpEventQueue();
+        for (final now in ['Slow', 'Fast', 'Slow']) {
+          container
+              .read(proxyWorkerProvider)
+              .apply(
+                ProxiesChanged(
+                  ProxyDelta(
+                    groups: [
+                      GroupInfo(
+                        name: 'Auto',
+                        type: 'URLTest',
+                        now: now,
+                        all: const ['Slow', 'Fast', 'Mid'],
+                        testUrl: '',
+                        hidden: false,
+                        icon: '',
+                        emptyFallback: '',
+                      ),
+                    ],
+                  ),
+                ),
+              );
+          await action.updateGroups();
+          expect(order(), ['Fast', 'Mid', 'Slow']);
+          expect(container.read(groupsProvider).single.now, now);
+        }
+
+        for (final probe in probes.where((probe) => probe.inFlight)) {
+          probe.answer(probe.name == 'Fast' ? 40 : 100);
+        }
+        await run;
+        await action.updateGroups();
+        expect(order(), ['Slow', 'Fast', 'Mid']);
+      },
+    );
+
     test('an older listing never lands on a newer one', () async {
       final container = buildContainer();
       final action = actionOf(container);

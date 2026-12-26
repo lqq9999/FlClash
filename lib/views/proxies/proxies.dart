@@ -209,6 +209,15 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         },
       ),
       PopupMenuItem(
+        glyph: AppGlyphs.eyeOff,
+        label: appLocalizations.hideTimeoutProxies,
+        checked: style.hideTimeoutProxies,
+        onPressed: () => _updateStyle(
+          (state) =>
+              state.copyWith(hideTimeoutProxies: !state.hideTimeoutProxies),
+        ),
+      ),
+      PopupMenuItem(
         glyph: AppGlyphs.locate,
         label: '自动加国旗（本订阅）',
         subtitle: '只对当前订阅生效，手动改的旗照常显示',
@@ -222,15 +231,6 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           );
           ref.read(proxyFlagsVersionProvider.notifier).bump();
         },
-      ),
-      PopupMenuItem(
-        glyph: AppGlyphs.eyeOff,
-        label: appLocalizations.hideTimeoutProxies,
-        checked: style.hideTimeoutProxies,
-        onPressed: () => _updateStyle(
-          (state) =>
-              state.copyWith(hideTimeoutProxies: !state.hideTimeoutProxies),
-        ),
       ),
     ];
   }

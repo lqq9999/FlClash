@@ -16,6 +16,9 @@ typedef _DelayTestBatch = ({List<Proxy> proxies, String? testUrl});
 
 /// The tests queued or running, shared by every request until all have settled.
 class _DelayWindow {
+  _DelayWindow(this.delaySnapshot);
+
+  final DelayMap delaySnapshot;
   final TaskPool pool = TaskPool(maxConcurrentDelayTests);
   final Map<String, Future<void>> probes = {};
   final Completer<void> cancelled = Completer<void>();
@@ -232,7 +235,9 @@ class ProxiesAction extends _$ProxiesAction {
               ModSortMode.name => ProxiesSortType.name,
               _ => ProxiesSortType.none,
             },
-            delayMap: ref.read(delayDataSourceProvider),
+            delayMap:
+                _delayWindow?.delaySnapshot ??
+                ref.read(delayDataSourceProvider),
             sortMode: sortMode,
             speedMap:
                 sortMode == ModSortMode.smart ||
@@ -595,7 +600,10 @@ class ProxiesAction extends _$ProxiesAction {
     if (targets.isEmpty) {
       return;
     }
-    final window = _delayWindow ??= _DelayWindow();
+    final window = _delayWindow ??= _DelayWindow({
+      for (final entry in ref.read(delayDataSourceProvider).entries)
+        entry.key: {...entry.value},
+    });
     final pending = ref.read(pendingDelayTestsProvider.notifier);
     final timeout = ref.read(appSettingProvider).delayTestTimeout;
     final added = [
