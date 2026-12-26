@@ -152,6 +152,19 @@ class PinnedVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Hide-timeout debounce flips, same bump pattern.
+final hideTimeoutDebounceVersionProvider =
+    NotifierProvider<HideTimeoutDebounceVersion, int>(
+      HideTimeoutDebounceVersion.new,
+    );
+
+class HideTimeoutDebounceVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Proxy flag picks and exit-IP results, same bump pattern.
 final proxyFlagsVersionProvider = NotifierProvider<ProxyFlagsVersion, int>(
   ProxyFlagsVersion.new,

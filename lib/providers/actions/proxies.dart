@@ -61,6 +61,8 @@ class ProxiesAction extends _$ProxiesAction {
       }
     });
     ref.listen(currentProfileIdProvider, (_, next) {
+      hideTimeoutDebounce.clear();
+      ref.read(hideTimeoutDebounceVersionProvider.notifier).bump();
       _seedDelayCache(next);
       // Not 0: that made continuous testing due immediately after every
       // subscription switch, retesting just-tested nodes.
@@ -289,7 +291,24 @@ class ProxiesAction extends _$ProxiesAction {
 
   void setDelays(Iterable<Delay> delays) {
     final list = delays.toList();
+    var flipped = false;
+    final nowMillis = DateTime.now().millisecondsSinceEpoch;
+    for (final delay in list) {
+      final value = delay.value;
+      if (value == null) continue;
+      flipped =
+          hideTimeoutDebounce.record(
+            testUrl: delay.url,
+            proxyName: delay.name,
+            value: value,
+            nowMillis: nowMillis,
+          ) ||
+          flipped;
+    }
     ref.read(delayDataSourceProvider.notifier).setDelays(list);
+    if (flipped) {
+      ref.read(hideTimeoutDebounceVersionProvider.notifier).bump();
+    }
     final profileId = ref.read(currentProfileIdProvider);
     for (final delay in list) {
       if (delay.value != null) {

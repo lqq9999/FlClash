@@ -101,6 +101,7 @@ GroupsState _hideTimeoutProxies(Ref ref, GroupsState groups) {
     return groups;
   }
   ref.watch(pinnedVersionProvider);
+  ref.watch(hideTimeoutDebounceVersionProvider);
   return groups.copyWith(
     value: computeHideTimeout(
       groups: groups.value,
@@ -111,6 +112,7 @@ GroupsState _hideTimeoutProxies(Ref ref, GroupsState groups) {
       pinnedByGroup: ModStore.pinnedByGroupOf(
         ref.watch(currentProfileIdProvider),
       ),
+      hideDebounce: hideTimeoutDebounce.hiddenByKey,
     ),
   );
 }

@@ -562,6 +562,7 @@ void main() {
       required DelayMap delayMap,
       Map<String, String> selectedMap = const {},
       Map<String, List<String>> pinnedByGroup = const {},
+      Map<(String, String), bool> hideDebounce = const {},
     }) {
       return computeHideTimeout(
         groups: groups,
@@ -570,6 +571,7 @@ void main() {
         selectedMap: selectedMap,
         defaultTestUrl: defaultTestUrl,
         pinnedByGroup: pinnedByGroup,
+        hideDebounce: hideDebounce,
       );
     }
 
@@ -724,6 +726,50 @@ void main() {
         },
       );
       expect(groups.single, same(group));
+    });
+
+    test('debounce keeps a recovering proxy hidden despite a success', () {
+      final groups = hide(
+        groups: [group],
+        delayMap: {
+          defaultTestUrl: {'fast': 120, 'slow': 130},
+        },
+        hideDebounce: {(defaultTestUrl, 'slow'): true},
+      );
+      expect(groups.single.all.map((proxy) => proxy.name), [
+        'fast',
+        'untested',
+      ]);
+    });
+
+    test('debounce never hides a pinned proxy or a whole group', () {
+      final pinned = hide(
+        groups: [group],
+        delayMap: {
+          defaultTestUrl: {'slow': 130},
+        },
+        pinnedByGroup: {
+          'sel': ['slow'],
+        },
+        hideDebounce: {(defaultTestUrl, 'slow'): true},
+      );
+      expect(pinned.single.all.map((proxy) => proxy.name), [
+        'fast',
+        'slow',
+        'untested',
+      ]);
+      final whole = hide(
+        groups: [group],
+        delayMap: {
+          defaultTestUrl: {'fast': 120, 'slow': 130, 'untested': 140},
+        },
+        hideDebounce: {
+          (defaultTestUrl, 'fast'): true,
+          (defaultTestUrl, 'slow'): true,
+          (defaultTestUrl, 'untested'): true,
+        },
+      );
+      expect(whole.single, same(group));
     });
 
     test('returns the input list when delayMap has no timed-out entries', () {

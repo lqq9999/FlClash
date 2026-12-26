@@ -409,12 +409,18 @@ class _ProxyInfoSheetState extends ConsumerState<_ProxyInfoSheet> {
       title: '节点具体信息',
       body: ListView(
         padding: context.listInsets.page(
-          top: 12,
+          top: context.contentTopPadding,
           bottom: 32 + context.bottomInset,
         ),
         children: [
           _row('显示名', ModStore.displayNameOf(profileId, proxy.name)),
           _row('原名', proxy.name),
+          _row(
+            '分享链接',
+            '点一下生成并复制',
+            onPressed: _copyShareLink,
+            trailing: const GlyphIcon(AppGlyphs.copy),
+          ),
           _row('类型', proxy.type),
           _row('所属组', widget.groupName),
           _row(
@@ -454,12 +460,6 @@ class _ProxyInfoSheetState extends ConsumerState<_ProxyInfoSheet> {
               },
             ),
             trailing: const GlyphIcon(AppGlyphs.chevronForward),
-          ),
-          _row(
-            '分享链接',
-            '点一下生成并复制',
-            onPressed: _copyShareLink,
-            trailing: const GlyphIcon(AppGlyphs.copy),
           ),
           if (!_loaded)
             _row('完整参数', '正在读取…')

@@ -33,6 +33,7 @@ class SetupAction extends _$SetupAction
 
   Future<bool> fullSetup() async {
     ref.read(proxiesActionProvider.notifier).cancelDelayTests();
+    hideTimeoutDebounce.clear();
     ref.read(delayDataSourceProvider.notifier).value = {};
     // Mod: clearing above wiped seeded delays; refill from persisted cache
     // now and again after setup, when groups/testUrls are the new profile's.

@@ -330,24 +330,23 @@ List<Group> computeHideTimeout({
   required Map<String, String> selectedMap,
   required String defaultTestUrl,
   Map<String, List<String>> pinnedByGroup = const {},
+  Map<(String, String), bool> hideDebounce = const {},
 }) {
-  if (delayMap.isEmpty) {
+  if (delayMap.isEmpty && hideDebounce.isEmpty) {
     return groups;
   }
   List<Group>? updated;
   for (var g = 0; g < groups.length; g++) {
     final group = groups[g];
-    final delays = delayMap[group.testUrl.takeFirstValid([defaultTestUrl])];
-    if (delays == null || delays.isEmpty) {
-      updated?.add(group);
-      continue;
-    }
+    final testUrl = group.testUrl.takeFirstValid([defaultTestUrl]);
+    final delays = delayMap[testUrl] ?? const <String, int?>{};
     final proxies = group.all;
     List<Proxy>? visible;
     for (var i = 0; i < proxies.length; i++) {
       final proxy = proxies[i];
       final delay = delays[proxy.name];
-      if (delay == null || delay > 0) {
+      final debounced = hideDebounce[(testUrl, proxy.name)];
+      if (!(debounced ?? (delay != null && delay <= 0))) {
         visible?.add(proxy);
         continue;
       }
