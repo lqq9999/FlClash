@@ -9,6 +9,9 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/gestures.dart';
+import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -130,6 +133,12 @@ class ProxyCard extends ConsumerWidget {
     final proxiesAction = ref.read(proxiesActionProvider.notifier);
     globalState.safeRun(() => proxiesAction.addToLocalProxies(proxy.name));
   }
+
+  bool get _hasDelayText =>
+      proxy.type != 'Reject' &&
+      proxy.type != 'RejectDrop' &&
+      proxy.name != 'REJECT' &&
+      proxy.name != 'REJECT-DROP';
 
   bool get _chainEligible => proxy.providerName == null && _speedEligible;
 
@@ -327,10 +336,12 @@ class ProxyCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final measure = globalState.measure;
     final isLoose = type == ProxyCardType.loose;
+    final delayWidth = ValueNotifier<double>(0);
     final delayText = _DelayText(
       proxy: proxy,
       testUrl: testUrl,
       alignment: isLoose ? Alignment.centerLeft : Alignment.centerRight,
+      widthNotifier: delayWidth,
     );
     final proxyNameText = _buildProxyNameText(context, ref);
     final typeStyle = AppTextStyle.footnote
@@ -414,27 +425,41 @@ class ProxyCard extends ConsumerWidget {
             key: key,
             onPressed: () => _handleSelect(ref),
             isSelected: inUse,
-            padding: const EdgeInsets.symmetric(horizontal: 12),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Row(
+            padding: EdgeInsets.zero,
+            child: _DelayHitRegion(
+              onTap: _hasDelayText
+                  ? () => ref
+                        .read(proxiesActionProvider.notifier)
+                        .proxyDelayTest(proxy, testUrl)
+                  : null,
+              alignLeft: isLoose,
+              slot: measure.textHeight(AppTextStyle.footnote),
+              textHeight: measure.textHeight(AppTextStyle.caption2),
+              widthListenable: delayWidth,
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 12),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.start,
-                  spacing: 4,
                   children: [
-                    Expanded(child: proxyNameText),
-                    if (pinned)
-                      SelectionBadge(glyph: Glyphs.pin, tonal: !inUse)
-                    else if (inUse)
-                      const SelectionBadge(),
+                    Row(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      spacing: 4,
+                      children: [
+                        Expanded(child: proxyNameText),
+                        if (pinned)
+                          SelectionBadge(glyph: Glyphs.pin, tonal: !inUse)
+                        else if (inUse)
+                          const SelectionBadge(),
+                      ],
+                    ),
+                    const SizedBox(height: 2),
+                    _ChainLine(proxy: proxy, style: chainStyle),
+                    const SizedBox(height: 2),
+                    details,
                   ],
                 ),
-                const SizedBox(height: 2),
-                _ChainLine(proxy: proxy, style: chainStyle),
-                const SizedBox(height: 2),
-                details,
-              ],
+              ),
             ),
           ),
         );
@@ -574,11 +599,13 @@ class _DelayText extends ConsumerStatefulWidget {
     required this.proxy,
     required this.testUrl,
     required this.alignment,
+    required this.widthNotifier,
   });
 
   final Proxy proxy;
   final String? testUrl;
   final Alignment alignment;
+  final ValueNotifier<double> widthNotifier;
 
   @override
   ConsumerState<_DelayText> createState() => _DelayTextState();
@@ -662,6 +689,22 @@ class _DelayTextState extends ConsumerState<_DelayText> {
         testUrl: widget.testUrl,
       ),
     );
+    final label = delay == null
+        ? null
+        : delay > 0
+        ? '$delay ms'
+        : delayFailureText(delay, context.appLocalizations);
+    widget.widthNotifier.value = phase != null || label == null
+        ? slot
+        : globalState.measure
+              .computeTextSize(
+                Text(
+                  label,
+                  maxLines: 1,
+                  style: AppTextStyle.caption2.of(context, emphasized: true),
+                ),
+              )
+              .width;
     return Actions(
       actions: {
         ActivateIntent: CallbackAction<ActivateIntent>(
@@ -712,9 +755,7 @@ class _DelayTextState extends ConsumerState<_DelayText> {
                     child: _withFocusRing(
                       context,
                       Text(
-                        delay > 0
-                            ? '$delay ms'
-                            : delayFailureText(delay, context.appLocalizations),
+                        label!,
                         maxLines: 1,
                         style: AppTextStyle.caption2
                             .of(context, emphasized: true)
@@ -729,5 +770,127 @@ class _DelayTextState extends ConsumerState<_DelayText> {
         ),
       ),
     );
+  }
+}
+
+class _DelayHitRegion extends SingleChildRenderObjectWidget {
+  const _DelayHitRegion({
+    required this.onTap,
+    required this.alignLeft,
+    required this.slot,
+    required this.textHeight,
+    required this.widthListenable,
+    required super.child,
+  });
+
+  final VoidCallback? onTap;
+  final bool alignLeft;
+  final double slot;
+  final double textHeight;
+  final ValueListenable<double> widthListenable;
+
+  @override
+  _RenderDelayHitRegion createRenderObject(BuildContext context) {
+    return _RenderDelayHitRegion(
+      onTap: onTap,
+      alignLeft: alignLeft,
+      slot: slot,
+      textHeight: textHeight,
+      widthListenable: widthListenable,
+      gestureSettings: MediaQuery.maybeGestureSettingsOf(context),
+    );
+  }
+
+  @override
+  void updateRenderObject(
+    BuildContext context,
+    _RenderDelayHitRegion renderObject,
+  ) {
+    renderObject
+      ..onTap = onTap
+      ..alignLeft = alignLeft
+      ..slot = slot
+      ..textHeight = textHeight
+      ..widthListenable = widthListenable
+      ..gestureSettings = MediaQuery.maybeGestureSettingsOf(context);
+  }
+}
+
+class _RenderDelayHitRegion extends RenderProxyBox {
+  _RenderDelayHitRegion({
+    required VoidCallback? onTap,
+    required bool alignLeft,
+    required double slot,
+    required double textHeight,
+    required ValueListenable<double> widthListenable,
+    required DeviceGestureSettings? gestureSettings,
+  }) : _alignLeft = alignLeft,
+       _slot = slot,
+       _textHeight = textHeight,
+       _widthListenable = widthListenable {
+    _tap
+      ..onTap = onTap
+      ..gestureSettings = gestureSettings;
+  }
+
+  final TapGestureRecognizer _tap = TapGestureRecognizer();
+  bool _alignLeft;
+  double _slot;
+  double _textHeight;
+  ValueListenable<double> _widthListenable;
+
+  set onTap(VoidCallback? value) => _tap.onTap = value;
+
+  set alignLeft(bool value) => _alignLeft = value;
+
+  set slot(double value) => _slot = value;
+
+  set textHeight(double value) => _textHeight = value;
+
+  set widthListenable(ValueListenable<double> value) =>
+      _widthListenable = value;
+
+  set gestureSettings(DeviceGestureSettings? value) =>
+      _tap.gestureSettings = value;
+
+  Rect get _hotRect {
+    if (_tap.onTap == null) {
+      return Rect.zero;
+    }
+    final centerY = size.height - _slot / 2;
+    final top = centerY - _textHeight / 2 - 10;
+    final bottom = centerY + _textHeight / 2 + 10;
+    final textWidth = _widthListenable.value;
+    return _alignLeft
+        ? Rect.fromLTRB(0, top, 12 + textWidth + 12, bottom)
+        : Rect.fromLTRB(
+            size.width - 12 - textWidth - 8,
+            top,
+            size.width,
+            bottom,
+          );
+  }
+
+  @override
+  bool hitTest(BoxHitTestResult result, {required Offset position}) {
+    final childHit = child?.hitTest(result, position: position) ?? false;
+    if (_hotRect.contains(position)) {
+      result.add(BoxHitTestEntry(this, position));
+      return true;
+    }
+    return childHit;
+  }
+
+  @override
+  void handleEvent(PointerEvent event, BoxHitTestEntry entry) {
+    if (event is PointerDownEvent && _tap.onTap != null) {
+      _tap.addPointer(event);
+    }
+  }
+
+  @override
+  void dispose() {
+    _tap.dispose();
+    super.dispose();
   }
 }
