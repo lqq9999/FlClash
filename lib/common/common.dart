@@ -42,6 +42,7 @@ export 'picker.dart';
 export 'preferences.dart';
 export 'print.dart';
 export 'protocol.dart';
+export 'proxy_flag.dart';
 export 'provider_reader.dart';
 export 'proxy.dart';
 export 'proxy_index.dart';

@@ -131,6 +131,22 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
 }
 
 /// The manually added nodes, as a plain list to add to or delete from.
+/// Protocol and address, plus the tested speed when there is one;
+/// an untested node shows no speed placeholder.
+String _nodeSubtitle(Map<String, dynamic> node, List<int?> profileIds) {
+  final name = node['name'].toString();
+  double? speed;
+  for (final profileId in profileIds) {
+    speed = ModStore.speedOf(profileId, name);
+    if (speed != null) break;
+  }
+  return [
+    '${node['type']} · ${node['server']}:${node['port']}',
+    if (speed != null)
+      speed > 0 ? '${speed.toStringAsFixed(1)}MB/s' : '测速失败',
+  ].join(' · ');
+}
+
 class LocalNodesView extends ConsumerStatefulWidget {
   const LocalNodesView({super.key, this.profileId, this.title = '本地节点'});
 
@@ -420,7 +436,10 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                       overflow: TextOverflow.ellipsis,
                     ),
                     subtitle: Text(
-                      '${node['type']} · ${node['server']}:${node['port']}',
+                      _nodeSubtitle(node, [
+                        ref.read(currentProfileIdProvider),
+                        widget.profileId,
+                      ]),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                     ),
@@ -769,8 +788,10 @@ class _IncludeLocalNodesViewState
                                   overflow: TextOverflow.ellipsis,
                                 ),
                                 subtitle: Text(
-                                  '${node['type']} · '
-                                  '${node['server']}:${node['port']}',
+                                  _nodeSubtitle(node, [
+                                    widget.profile.id,
+                                    group.profile.id,
+                                  ]),
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                 ),

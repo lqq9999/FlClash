@@ -737,8 +737,17 @@ class _SelectedProxyName extends ConsumerWidget {
     if (proxyName.isEmpty) {
       return const SizedBox.shrink();
     }
+    ref.watch(proxyFlagsVersionProvider);
+    final isGroup =
+        ref.read(groupsProvider).any((item) => item.name == proxyName);
+    final shown = isGroup
+        ? proxyName
+        : ModStore.displayNameOf(
+            ref.watch(currentProfileIdProvider),
+            proxyName,
+          );
     return EmojiText(
-      proxyName,
+      shown,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: AppTextStyle.caption1.of(context, emphasized: true).toLight,

@@ -209,6 +209,21 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
         },
       ),
       PopupMenuItem(
+        glyph: AppGlyphs.locate,
+        label: '自动加国旗（本订阅）',
+        subtitle: '只对当前订阅生效，手动改的旗照常显示',
+        checked: ModStore.autoFlagEnabled(ref.watch(currentProfileIdProvider)),
+        onPressed: () async {
+          final profileId = ref.read(currentProfileIdProvider);
+          if (profileId == null) return;
+          await ModStore.setAutoFlagEnabled(
+            profileId,
+            !ModStore.autoFlagEnabled(profileId),
+          );
+          ref.read(proxyFlagsVersionProvider.notifier).bump();
+        },
+      ),
+      PopupMenuItem(
         glyph: AppGlyphs.eyeOff,
         label: appLocalizations.hideTimeoutProxies,
         checked: style.hideTimeoutProxies,
@@ -264,6 +279,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ref.watch(speedTestRunningVersionProvider);
     ref.watch(smartSelectVersionProvider);
     ref.watch(smartSortVersionProvider);
+    ref.watch(proxyFlagsVersionProvider);
     final isLoading = ref.watch(loadingProvider(LoadingTag.proxies));
     final isInit = ref.watch(initProvider);
     final isUnlisted =

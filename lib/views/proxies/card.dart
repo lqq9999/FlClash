@@ -13,6 +13,7 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import 'exit_geo.dart';
+import 'proxy_info.dart';
 import 'speed_test.dart';
 
 void selectGroupProxy(
@@ -65,12 +66,30 @@ class ProxyCard extends ConsumerWidget {
 
   Measure get measure => globalState.measure;
 
-  Widget _buildProxyNameText(BuildContext context) {
+  Widget _buildProxyNameText(BuildContext context, WidgetRef ref) {
+    ref.watch(proxyFlagsVersionProvider);
+    final profileId = ref.watch(currentProfileIdProvider);
+    final displayName = _speedEligible
+        ? ModStore.displayNameOf(profileId, proxy.name)
+        : proxy.name;
+    if (_speedEligible &&
+        profileId != null &&
+        ModStore.needsFlagLookup(profileId, proxy.name)) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!context.mounted) return;
+        FlagLookup.enqueue(
+          ProviderScope.containerOf(context),
+          profileId: profileId,
+          groupName: groupName,
+          proxyName: proxy.name,
+        );
+      });
+    }
     if (type == ProxyCardType.compact) {
       return SizedBox(
         height: measure.textHeight(AppTextStyle.subheadline) * 1,
         child: EmojiText(
-          proxy.name,
+          displayName,
           maxLines: 1,
           overflow: TextOverflow.ellipsis,
           style: AppTextStyle.subheadline.of(context),
@@ -80,7 +99,7 @@ class ProxyCard extends ConsumerWidget {
       return SizedBox(
         height: measure.textHeight(AppTextStyle.subheadline) * 2,
         child: EmojiText(
-          proxy.name,
+          displayName,
           maxLines: 2,
           overflow: TextOverflow.ellipsis,
           style: AppTextStyle.subheadline.of(context),
@@ -148,7 +167,7 @@ class ProxyCard extends ConsumerWidget {
     final defaultTestUrl = ref.read(
       patchClashConfigProvider.select((state) => state.testUrl),
     );
-    String delaySubtitle(String name) {
+    int delayOf(String name) {
       final state = computeProxyDelayState(
         proxyName: name,
         testUrl: defaultTestUrl,
@@ -160,16 +179,23 @@ class ProxyCard extends ConsumerWidget {
       if (delay == 0) {
         delay = ModStore.delayCache['$profileId|$name']?[0] ?? 0;
       }
-      if (delay > 0) return '$delay ms';
-      if (delay < 0) return '超时';
-      return '未测速';
+      return delay;
     }
 
+    final nodeTypes = <String, String>{
+      for (final group in groups)
+        for (final member in group.all)
+          if (isRealProxy(member, groupNames)) member.name: member.type,
+    };
     final configDialer = ModStore.configDialerOf(profileId, proxy.name);
     final manualDialer = ModStore.chainDialerOf(profileId, proxy.name);
-    String markedSubtitle(String name) {
-      final delay = delaySubtitle(name);
-      return name == configDialer ? '$delay · 配置自带' : delay;
+    String markedSubtitle(String name, {bool node = false}) {
+      return proxyNodeSubtitle(
+        delay: delayOf(name),
+        speed: node ? ModStore.speedOf(profileId, name) : null,
+        type: node ? nodeTypes[name] : null,
+        extra: name == configDialer ? '配置自带' : null,
+      );
     }
 
     final res = await showNestedSheet<String>(
@@ -182,8 +208,8 @@ class ProxyCard extends ConsumerWidget {
             subtitleBuilder: (_, item) => configDialer == null
                 ? null
                 : manualDialer == null
-                ? '实际用配置自带的 $configDialer'
-                : '取消手动后用配置自带的 $configDialer',
+                ? '实际用配置自带的 ${groupNames.contains(configDialer) ? configDialer : ModStore.displayNameOf(profileId, configDialer)}'
+                : '取消手动后用配置自带的 ${groupNames.contains(configDialer) ? configDialer : ModStore.displayNameOf(profileId, configDialer)}',
           ),
           SelectionSection(
             label: appLocalizations.proxyGroup,
@@ -196,10 +222,14 @@ class ProxyCard extends ConsumerWidget {
           SelectionSection(
             label: '节点',
             items: nodeNames.toList(),
-            subtitleBuilder: (_, item) => markedSubtitle(item),
+            subtitleBuilder: (_, item) => markedSubtitle(item, node: true),
           ),
         ],
-        labelBuilder: (item) => item.isEmpty ? appLocalizations.none : item,
+        labelBuilder: (item) => item.isEmpty
+            ? appLocalizations.none
+            : nodeNames.contains(item)
+            ? ModStore.displayNameOf(profileId, item)
+            : item,
         selectedOf: (ref) {
           ref.watch(chainDialersVersionProvider);
           return ModStore.chainDialerOf(profileId, proxy.name) ?? '';
@@ -267,6 +297,20 @@ class ProxyCard extends ConsumerWidget {
           label: '查看落地区域',
           onPressed: () => showExitGeo(context, ref, proxy),
         ),
+      if (_speedEligible)
+        PopupMenuItem(
+          glyph: AppGlyphs.info,
+          label: '查看节点具体信息',
+          onPressed: () =>
+              showProxyInfo(context, ref, proxy: proxy, groupName: groupName),
+        ),
+      if (_speedEligible)
+        PopupMenuItem(
+          glyph: AppGlyphs.locate,
+          label: '修改国旗',
+          onPressed: () =>
+              showModifyFlag(context, ref, proxy: proxy, groupName: groupName),
+        ),
     ];
   }
 
@@ -279,7 +323,7 @@ class ProxyCard extends ConsumerWidget {
       testUrl: testUrl,
       alignment: isLoose ? Alignment.centerLeft : Alignment.centerRight,
     );
-    final proxyNameText = _buildProxyNameText(context);
+    final proxyNameText = _buildProxyNameText(context, ref);
     final typeStyle = AppTextStyle.footnote
         .of(context)
         .copyWith(
@@ -406,9 +450,14 @@ class _ProxyDesc extends ConsumerWidget {
             ).select((state) => state.proxyName),
           )
         : proxy.name;
+    ref.watch(proxyFlagsVersionProvider);
+    final shownNode = ModStore.displayNameOf(
+      ref.watch(currentProfileIdProvider),
+      nodeName,
+    );
     final base = nodeName == proxy.name
         ? proxy.type
-        : '${proxy.type}($nodeName)';
+        : '${proxy.type}($shownNode)';
     return EmojiText(
       base,
       maxLines: 1,
@@ -431,9 +480,14 @@ class _ChainLine extends ConsumerWidget {
     if (profileId != null && !ModStore.hasConfigDialers(profileId)) {
       ref.read(setupActionProvider.notifier).ensureConfigDialers(profileId);
     }
-    final target =
+    ref.watch(proxyFlagsVersionProvider);
+    final rawTarget =
         ModStore.chainDialerOf(profileId, proxy.name) ??
         ModStore.configDialerOf(profileId, proxy.name);
+    final target = rawTarget == null ||
+            ref.read(groupsProvider).any((group) => group.name == rawTarget)
+        ? rawTarget
+        : ModStore.displayNameOf(profileId, rawTarget);
     final height = globalState.measure.textHeight(AppTextStyle.caption1);
     if (target == null) {
       return SizedBox(height: height);

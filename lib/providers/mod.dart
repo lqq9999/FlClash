@@ -152,6 +152,18 @@ class PinnedVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Proxy flag picks and exit-IP results, same bump pattern.
+final proxyFlagsVersionProvider = NotifierProvider<ProxyFlagsVersion, int>(
+  ProxyFlagsVersion.new,
+);
+
+class ProxyFlagsVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Smart selection toggle edits, same bump pattern.
 final smartSelectVersionProvider = NotifierProvider<SmartSelectVersion, int>(
   SmartSelectVersion.new,

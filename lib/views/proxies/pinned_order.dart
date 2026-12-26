@@ -46,18 +46,11 @@ Future<void> showPinnedOrderSheet(
     if (delay == 0) {
       delay = ModStore.delayCache['$profileId|${proxy.name}']?[0] ?? 0;
     }
-    final delayText = delay > 0
-        ? '$delay ms'
-        : delay < 0
-        ? '超时'
-        : '未测延迟';
-    final speed = ModStore.speedOf(profileId, proxy.name);
-    final speedText = speed == null
-        ? '未测速'
-        : speed > 0
-        ? '${speed.toStringAsFixed(1)}MB/s'
-        : '测速失败';
-    return '$delayText · $speedText';
+    return proxyNodeSubtitle(
+      delay: delay,
+      speed: ModStore.speedOf(profileId, proxy.name),
+      type: proxy.type,
+    );
   }
 
   await showNestedSheet<void>(
@@ -159,7 +152,9 @@ class _PinnedOrderSheetState extends ConsumerState<_PinnedOrderSheet> {
             onChanged: (_) => _toggle(index),
           ),
           title: Text(
-            pinned ? '${index + 1}. ${proxy.name}' : proxy.name,
+            pinned
+                ? '${index + 1}. ${ModStore.displayNameOf(widget.profileId, proxy.name)}'
+                : ModStore.displayNameOf(widget.profileId, proxy.name),
             maxLines: 1,
             overflow: TextOverflow.ellipsis,
           ),
@@ -177,6 +172,7 @@ class _PinnedOrderSheetState extends ConsumerState<_PinnedOrderSheet> {
 
   @override
   Widget build(BuildContext context) {
+    ref.watch(proxyFlagsVersionProvider);
     return Scaffold(
       confirmationAction: IconButtonData(
         glyph: AppGlyphs.check,

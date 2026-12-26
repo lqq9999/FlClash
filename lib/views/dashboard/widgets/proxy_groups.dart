@@ -102,8 +102,13 @@ class _SelectedName extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final name = ref.watch(selectedProxyNameProvider(group.name)) ?? '';
+    ref.watch(proxyFlagsVersionProvider);
+    final isGroup = ref.read(groupsProvider).any((item) => item.name == name);
+    final shown = name.isEmpty || isGroup
+        ? name
+        : ModStore.displayNameOf(ref.watch(currentProfileIdProvider), name);
     return EmojiText(
-      name.isEmpty ? '—' : name,
+      shown.isEmpty ? '—' : shown,
       maxLines: 1,
       overflow: TextOverflow.ellipsis,
       style: DashboardText.label(context),

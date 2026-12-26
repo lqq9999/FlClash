@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'exit_geo.dart';
+import 'proxy_flag.dart';
 import 'speed_test.dart';
 
 /// How proxies order inside every group; one global pick. [none] and
@@ -271,6 +273,143 @@ class ModStore {
             entry.value[1] as int,
           ),
     };
+  }
+
+  // --- Display flags: "profileId|proxyName" -> region code. Manual
+  // picks ('' = no flag) always win over the exit-IP results kept
+  // apart in the auto map, so a lookup can never overwrite a pick.
+  // Both are mod_ keys, so WebDAV backup carries them unasked. ---
+  static Map<String, String> _flagMap(String key) {
+    final raw = _prefs?.getString(key);
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: entry.value.toString(),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  /// Automatic flags are off unless turned on for that profile;
+  /// manual picks show either way. Stored per profile in a mod_
+  /// key, so WebDAV backup carries the switches unasked.
+  static bool autoFlagEnabled(int? profileId) {
+    if (profileId == null) return false;
+    return _flagMap('mod_proxy_flags_enabled')['$profileId'] == '1';
+  }
+
+  static Future<void> setAutoFlagEnabled(int profileId, bool value) async {
+    await ensureLoaded();
+    final map = _flagMap('mod_proxy_flags_enabled');
+    if (value) {
+      map['$profileId'] = '1';
+    } else {
+      map.remove('$profileId');
+    }
+    await _prefs?.setString('mod_proxy_flags_enabled', json.encode(map));
+  }
+
+  static String? manualFlagOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    return _flagMap('mod_proxy_flags')['$profileId|$proxyName'];
+  }
+
+  static String? autoFlagOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    return _flagMap('mod_proxy_flags_auto')['$profileId|$proxyName'];
+  }
+
+  /// Null [code] restores automatic recognition, which also drops
+  /// the cached exit-IP answer so it is looked up afresh.
+  static Future<void> setManualFlag(
+    int profileId,
+    String proxyName,
+    String? code,
+  ) async {
+    await ensureLoaded();
+    final map = _flagMap('mod_proxy_flags');
+    if (code == null) {
+      map.remove('$profileId|$proxyName');
+      final auto = _flagMap('mod_proxy_flags_auto')
+        ..remove('$profileId|$proxyName');
+      await _prefs?.setString('mod_proxy_flags_auto', json.encode(auto));
+    } else {
+      map['$profileId|$proxyName'] = code;
+    }
+    await _prefs?.setString('mod_proxy_flags', json.encode(map));
+  }
+
+  static Future<void> setAutoFlag(
+    int profileId,
+    String proxyName,
+    String code,
+  ) async {
+    await ensureLoaded();
+    final map = _flagMap('mod_proxy_flags_auto');
+    map['$profileId|$proxyName'] = code;
+    await _prefs?.setString('mod_proxy_flags_auto', json.encode(map));
+  }
+
+  /// Flagged display name; the real name is untouched everywhere else.
+  static String displayNameOf(int? profileId, String proxyName) {
+    return proxyDisplayName(
+      proxyName,
+      manualCode: manualFlagOf(profileId, proxyName),
+      autoCode: autoFlagOf(profileId, proxyName),
+      autoEnabled: autoFlagEnabled(profileId),
+    );
+  }
+
+  static bool needsFlagLookup(int? profileId, String proxyName) {
+    return profileId != null &&
+        needsExitFlagLookup(
+          proxyName,
+          manualCode: manualFlagOf(profileId, proxyName),
+          autoCode: autoFlagOf(profileId, proxyName),
+          autoEnabled: autoFlagEnabled(profileId),
+        );
+  }
+
+  // --- Last exit region per node, from the six-source lookup. ---
+  static ExitGeo? exitGeoOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    final raw = _prefs?.getString('mod_exit_geo');
+    if (raw == null) return null;
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return ExitGeo.fromJson(decoded['$profileId|$proxyName']);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Keeps the lookup result and refreshes the automatic flag from
+  /// it; a manual pick is never overwritten.
+  static Future<void> recordExitGeo(
+    int profileId,
+    String proxyName,
+    ExitGeo geo,
+  ) async {
+    await ensureLoaded();
+    Map<String, dynamic> map;
+    try {
+      map =
+          json.decode(_prefs?.getString('mod_exit_geo') ?? '{}')
+              as Map<String, dynamic>;
+    } catch (_) {
+      map = {};
+    }
+    map['$profileId|$proxyName'] = geo.toJson();
+    await _prefs?.setString('mod_exit_geo', json.encode(map));
+    final code = geo.countryCode?.trim().toUpperCase();
+    if (code != null &&
+        code.length == 2 &&
+        manualFlagOf(profileId, proxyName) == null) {
+      await setAutoFlag(profileId, proxyName, code);
+    }
   }
 
   // --- Smart selection (delay + speed), off unless the user enables it. ---

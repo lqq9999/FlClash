@@ -83,14 +83,19 @@ Widget _geoBody(
 Future<void> showExitGeo(
   BuildContext context,
   WidgetRef ref,
-  Proxy proxy,
-) async {
+  Proxy proxy, {
+  void Function(ExitGeo geo)? onGeo,
+}) async {
   if (speedTestRunning) {
     dialogs.showBanner('速度测速进行中，测完再查落地区域', level: BannerLevel.warning);
     return;
   }
   if (_geoRunning) {
     dialogs.showBanner('正在查落地区域，稍等一下', level: BannerLevel.warning);
+    return;
+  }
+  if (ModStore.speedTestRunning) {
+    dialogs.showBanner('正在自动识别国旗，稍等一下再查', level: BannerLevel.warning);
     return;
   }
   if (ref.read(coreStatusProvider) != CoreStatus.connected) {
@@ -193,6 +198,11 @@ Future<void> showExitGeo(
           cancelled || ref.read(currentProfileIdProvider) != profileId,
     );
     if (cancelled) return;
+    if (result.geo != null && profileId != null) {
+      await ModStore.recordExitGeo(profileId, proxy.name, result.geo!);
+      ref.read(proxyFlagsVersionProvider.notifier).bump();
+      onGeo?.call(result.geo!);
+    }
     body.value = result.geo != null
         ? (_geoText(proxy.name, result.geo!), result.geo!.cleanliness?.grade)
         : ('查询失败：${result.failure ?? '订阅已切换'}', null);

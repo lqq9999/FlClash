@@ -65,6 +65,73 @@ class ExitGeo {
     cleanliness: cleanliness,
     countryNote: countryNote,
   );
+
+  Map<String, dynamic> toJson() => {
+    'ip': ip,
+    if (country != null) 'country': country,
+    if (countryCode != null) 'countryCode': countryCode,
+    if (region != null) 'region': region,
+    if (city != null) 'city': city,
+    if (isp != null) 'isp': isp,
+    if (timezone != null) 'timezone': timezone,
+    if (connectionType != null) 'connectionType': connectionType,
+    if (cleanliness != null)
+      'cleanliness': {
+        'grade': cleanliness!.grade.name,
+        'detail': cleanliness!.detail,
+      },
+    if (countryNote != null) 'countryNote': countryNote,
+  };
+
+  static ExitGeo? fromJson(Object? value) {
+    if (value is! Map) return null;
+    String? text(String key) {
+      final raw = value[key];
+      return raw is String && raw.isNotEmpty ? raw : null;
+    }
+
+    final ip = text('ip');
+    if (ip == null) return null;
+    ExitCleanliness? cleanliness;
+    final rawCleanliness = value['cleanliness'];
+    if (rawCleanliness is Map) {
+      final grade = CleanlinessGrade.values
+          .where((grade) => grade.name == rawCleanliness['grade'])
+          .firstOrNull;
+      final detail = rawCleanliness['detail'];
+      if (grade != null && detail is String) {
+        cleanliness = ExitCleanliness(grade, detail);
+      }
+    }
+    return ExitGeo(
+      ip: ip,
+      country: text('country'),
+      countryCode: text('countryCode'),
+      region: text('region'),
+      city: text('city'),
+      isp: text('isp'),
+      timezone: text('timezone'),
+      connectionType: text('connectionType'),
+      cleanliness: cleanliness,
+      countryNote: text('countryNote'),
+    );
+  }
+
+  /// Flag plus place, as shown on the node info sheet.
+  String get placeText {
+    final place = [
+      country,
+      region,
+      city,
+    ].nonNulls.where((part) => part.isNotEmpty).join(' · ');
+    final flag = flagEmoji(countryCode);
+    final head = [
+      if (flag.isNotEmpty) flag,
+      if (place.isNotEmpty) place else ip,
+    ].join(' ');
+    final grade = cleanliness?.label;
+    return grade == null ? head : '$head（$grade）';
+  }
 }
 
 /// One source's country call; a failed source simply abstains.
@@ -544,6 +611,22 @@ Future<ExitGeoResult> fetchExitGeo(
     }
   }
   return ExitGeoResult.failed(firstFailure ?? '未知原因');
+}
+
+/// Country code only, for the automatic flag fallback: one geo
+/// source, no cleanliness voting, null when neither answers.
+Future<String?> fetchExitCountryCode(
+  int port, {
+  required bool Function() isCancelled,
+}) async {
+  for (final (_, url, parse) in _geoSources) {
+    if (isCancelled()) return null;
+    final result = await _queryGeoSource(port, url, parse, isCancelled);
+    final code = _countryCode(result.geo?.countryCode);
+    if (code != null) return code;
+    if (result.failure == null && result.geo == null) return null;
+  }
+  return null;
 }
 
 /// Regional-indicator flag for an ISO country code, '' when unusable.
