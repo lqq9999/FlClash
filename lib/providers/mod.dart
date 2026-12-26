@@ -90,6 +90,19 @@ class SpeedTestSourceVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Speed test duration edits, same bump pattern.
+final speedTestDurationVersionProvider =
+    NotifierProvider<SpeedTestDurationVersion, int>(
+      SpeedTestDurationVersion.new,
+    );
+
+class SpeedTestDurationVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Delay test URL edits, same bump pattern.
 final delayTestUrlVersionProvider =
     NotifierProvider<DelayTestUrlVersion, int>(DelayTestUrlVersion.new);

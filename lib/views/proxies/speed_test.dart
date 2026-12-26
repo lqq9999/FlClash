@@ -26,7 +26,10 @@ class _SpeedSession {
   void Function()? closeDialog;
 
   void requestStop() {
-    if (finished) return;
+    if (finished) {
+      closeDialog?.call();
+      return;
+    }
     cancelled = true;
     stopping.value = true;
     progress.value = '正在停止…';
@@ -74,9 +77,9 @@ Future<void> _openProgressDialog(_SpeedSession session) async {
     final route = dialogRoute;
     final navigator = dialogNavigator;
     if (route == null || navigator == null || !navigator.mounted) return;
-    popped = true;
     // Remove this route itself, never pop the page under it.
     if (!route.isActive) return;
+    popped = true;
     if (route.isCurrent) {
       navigator.pop();
     } else {
@@ -213,7 +216,7 @@ Future<void> speedTestCurrentGroup(
   }
   final skipped = leaves.length - targets.length;
   final source = speedTestSourceById(ModStore.speedTestSourceId);
-  final seconds = speedTestTimeout.inSeconds;
+  final seconds = ModStore.speedTestSeconds(profileId);
   final confirmed = await dialogs.showMessage(
     title: '速度测速',
     message: TextSpan(
@@ -231,7 +234,13 @@ Future<void> speedTestCurrentGroup(
     confirmText: '开始测速',
   );
   if (confirmed != true || !context.mounted) return;
-  await _runSpeedTests(ref, targets, skipped: skipped, source: source);
+  await _runSpeedTests(
+    ProviderScope.containerOf(context),
+    targets,
+    skipped: skipped,
+    source: source,
+    seconds: seconds,
+  );
 }
 
 Future<void> speedTestSingle(
@@ -250,18 +259,20 @@ Future<void> speedTestSingle(
   }
   if (!_coreReady(ref)) return;
   await _runSpeedTests(
-    ref,
+    ProviderScope.containerOf(context),
     [proxy],
     skipped: 0,
     source: speedTestSourceById(ModStore.speedTestSourceId),
+    seconds: ModStore.speedTestSeconds(ref.read(currentProfileIdProvider)),
   );
 }
 
 Future<void> _runSpeedTests(
-  WidgetRef ref,
+  ProviderContainer container,
   List<Proxy> proxies, {
   required int skipped,
   required SpeedTestSource source,
+  required int seconds,
 }) async {
   final active = _activeSession;
   if (active != null) {
@@ -271,14 +282,14 @@ Future<void> _runSpeedTests(
   final session = _SpeedSession(source);
   _activeSession = session;
   ModStore.speedTestRunning = true;
-  ref.read(speedTestRunningVersionProvider.notifier).bump();
+  container.read(speedTestRunningVersionProvider.notifier).bump();
   final progress = session.progress;
   unawaited(_showProgressDialog(session));
-  final profileId = ref.read(currentProfileIdProvider);
+  final profileId = container.read(currentProfileIdProvider);
   String? abortReason;
   String? environmentAbort() {
-    if (ref.read(currentProfileIdProvider) != profileId) return '订阅已切换';
-    if (ref.read(coreStatusProvider) != CoreStatus.connected) {
+    if (container.read(currentProfileIdProvider) != profileId) return '订阅已切换';
+    if (container.read(coreStatusProvider) != CoreStatus.connected) {
       return 'VPN 已关闭';
     }
     return null;
@@ -332,7 +343,7 @@ Future<void> _runSpeedTests(
         if (session.cancelled) continue;
         progress.value = '正在准备测速端口…';
         injected = true;
-        final applied = await ref
+        final applied = await container
             .read(setupActionProvider.notifier)
             .applyProfile(silence: true, force: true)
             .timeout(const Duration(seconds: 20), onTimeout: () => false);
@@ -345,7 +356,7 @@ Future<void> _runSpeedTests(
             index++;
             await ModStore.recordSpeed(profileId, proxy.name, 0);
           }
-          ref.read(speedVersionProvider.notifier).bump();
+          container.read(speedVersionProvider.notifier).bump();
           dialogs.showBanner(
             round.first.providerName != null
                 ? '订阅源节点测速端口注入失败，这批记失败，其它节点不受影响'
@@ -362,20 +373,21 @@ Future<void> _runSpeedTests(
           var label = '第 $index/${proxies.length} 个：${proxy.name}';
           progress.value = label;
           ModStore.liveSpeed = (profileId, proxy.name, 0);
-          ref.read(speedVersionProvider.notifier).bump();
+          container.read(speedVersionProvider.notifier).bump();
           Future<SpeedTestResult> attempt(SpeedTestSource source) {
             return downloadSpeedMbps(
               ports[proxy.name]!,
               url: source.url,
+              timeout: Duration(seconds: seconds),
               isCancelled: () =>
                   session.cancelled ||
-                  ref.read(currentProfileIdProvider) != profileId,
+                  container.read(currentProfileIdProvider) != profileId,
               onSample: (speed) {
                 if (session.cancelled) return;
                 progress.value =
                     '$label\n当前 ${speed.toStringAsFixed(1)} MB/s';
                 ModStore.liveSpeed = (profileId, proxy.name, speed);
-                ref.read(speedVersionProvider.notifier).bump();
+                container.read(speedVersionProvider.notifier).bump();
               },
             );
           }
@@ -390,7 +402,7 @@ Future<void> _runSpeedTests(
             label = '$label（换源重试 ${fallback.name}）';
             progress.value = '$label…';
             ModStore.liveSpeed = (profileId, proxy.name, 0);
-            ref.read(speedVersionProvider.notifier).bump();
+            container.read(speedVersionProvider.notifier).bump();
             final retried = await attempt(fallback);
             abortReason ??= environmentAbort();
             if (retried.mbps != null) {
@@ -410,7 +422,7 @@ Future<void> _runSpeedTests(
           }
           ModStore.liveSpeed = null;
           if (abortReason != null || session.cancelled) {
-            ref.read(speedVersionProvider.notifier).bump();
+            container.read(speedVersionProvider.notifier).bump();
             break;
           }
           if (result.mbps == null) {
@@ -424,15 +436,15 @@ Future<void> _runSpeedTests(
               double.parse(result.mbps!.toStringAsFixed(1)),
             );
           }
-          ref.read(speedVersionProvider.notifier).bump();
-          ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
+          container.read(speedVersionProvider.notifier).bump();
+          container.read(proxiesActionProvider.notifier).updateGroupsDebounce();
         }
       } finally {
         ModStore.speedTestListeners = const [];
         if (injected) {
           if (session.cancelled) progress.value = '正在停止，恢复配置…';
           try {
-            await ref
+            await container
                 .read(setupActionProvider.notifier)
                 .applyProfile(silence: true, force: true)
                 .timeout(const Duration(seconds: 20), onTimeout: () => false);
@@ -447,8 +459,10 @@ Future<void> _runSpeedTests(
     _activeSession = null;
     ModStore.liveSpeed = null;
     ModStore.speedTestRunning = false;
-    ref.read(speedTestRunningVersionProvider.notifier).bump();
     session.closeDialog?.call();
+    try {
+      container.read(speedTestRunningVersionProvider.notifier).bump();
+    } catch (_) {}
     unawaited(() async {
       try {
         await session.dialogFuture?.timeout(const Duration(seconds: 5));
@@ -458,7 +472,9 @@ Future<void> _runSpeedTests(
       session.stopping.dispose();
     }());
   }
-  unawaited(ref.read(proxiesActionProvider.notifier).applySmartSelection());
+  unawaited(
+    container.read(proxiesActionProvider.notifier).applySmartSelection(),
+  );
   final reasonSummary = failureReasons.isEmpty
       ? ''
       : '，失败原因：${(failureReasons.entries.toList()

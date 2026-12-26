@@ -55,6 +55,7 @@ Future<NamedUrl?> showNamedUrlForm(
 Future<UrlSubmission?> showNamedUrlsForm(
   BuildContext context, {
   required String title,
+  String url = '',
   String? urlLabel,
   String? batchTip,
   FormFieldValidator<String>? labelValidator,
@@ -66,6 +67,7 @@ Future<UrlSubmission?> showNamedUrlsForm(
     context: context,
     builder: (_) => NamedUrlForm(
       title: title,
+      url: url,
       urlLabel: urlLabel,
       batchTip: batchTip,
       labelValidator: labelValidator,

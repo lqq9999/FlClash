@@ -3,6 +3,8 @@ import 'dart:convert';
 
 import 'package:shared_preferences/shared_preferences.dart';
 
+import 'speed_test.dart';
+
 /// Mod-only settings kept in SharedPreferences under `mod_` keys, apart from
 /// the freezed config models so no codegen is needed. The whole preferences
 /// file rides along in the app backup, so these survive backup/restore.
@@ -391,6 +393,37 @@ class ModStore {
   static Future<void> setSpeedTestSourceId(String id) async {
     await ensureLoaded();
     await _prefs?.setString('mod_speed_test_source', id);
+  }
+
+  /// Per-profile speed test duration, like the auto delay-test interval:
+  /// slow-starting nodes in one subscription should not slow the rest.
+  static int speedTestSeconds(int? profileId) {
+    if (profileId == null) return defaultSpeedTestSeconds;
+    final seconds = _intMap('mod_speed_test_seconds')['$profileId'];
+    return speedTestDurationOptions.contains(seconds)
+        ? seconds!
+        : defaultSpeedTestSeconds;
+  }
+
+  static Future<void> setSpeedTestSeconds(int profileId, int seconds) async {
+    await ensureLoaded();
+    final map = _intMap('mod_speed_test_seconds');
+    if (seconds == defaultSpeedTestSeconds) {
+      map.remove('$profileId');
+    } else {
+      map['$profileId'] = seconds;
+    }
+    await _prefs?.setString('mod_speed_test_seconds', json.encode(map));
+  }
+
+  /// Whether opening an add form may read the clipboard once to prefill
+  /// it; null until the user has been asked.
+  static bool? get clipboardAutofillConsent =>
+      _prefs?.getBool('mod_clipboard_autofill');
+
+  static Future<void> setClipboardAutofillConsent(bool value) async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_clipboard_autofill', value);
   }
 
   /// Temporary per-proxy listeners for a running speed test, read by the

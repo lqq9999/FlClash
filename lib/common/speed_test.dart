@@ -1,7 +1,10 @@
 import 'dart:async';
 import 'dart:io';
 
-const speedTestTimeout = Duration(seconds: 8);
+/// Per-node download caps the user can pick, in seconds; slow-starting
+/// nodes (Cloudflare egress) need the longer ones to reach peak speed.
+const speedTestDurationOptions = [5, 8, 12, 20];
+const defaultSpeedTestSeconds = 8;
 
 /// A downloadable file a speed test measures against. The first entry is
 /// the default: Google and Firefox stay reachable through Cloudflare
@@ -132,11 +135,12 @@ Future<(T?, Object?)> _unlessCancelled<T>(
 Future<SpeedTestResult> downloadSpeedMbps(
   int port, {
   required String url,
+  required Duration timeout,
   required bool Function() isCancelled,
   void Function(double mbps)? onSample,
 }) async {
   final client = HttpClient()
-    ..connectionTimeout = speedTestTimeout
+    ..connectionTimeout = timeout
     ..findProxy = (_) => 'PROXY 127.0.0.1:$port';
   final overall = Stopwatch()..start();
   final watch = Stopwatch();
@@ -162,18 +166,18 @@ Future<SpeedTestResult> downloadSpeedMbps(
   }
 
   final guard = Timer.periodic(const Duration(milliseconds: 200), (_) {
-    if (isCancelled() || overall.elapsed >= speedTestTimeout) {
+    if (isCancelled() || overall.elapsed >= timeout) {
       client.close(force: true);
     } else {
       sample(false);
     }
   });
-  bool stopped() => isCancelled() || overall.elapsed >= speedTestTimeout;
+  bool stopped() => isCancelled() || overall.elapsed >= timeout;
   SpeedTestResult noData(Object? error) {
     if (isCancelled()) return const SpeedTestResult.stopped();
     // The guard force-closes the client at the timeout, so a close/reset
     // error racing in at that point is the timeout, not the cause.
-    if (overall.elapsed >= speedTestTimeout) {
+    if (overall.elapsed >= timeout) {
       return const SpeedTestResult.failed('连接超时（没收到数据）');
     }
     if (error != null) {

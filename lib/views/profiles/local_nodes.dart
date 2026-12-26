@@ -11,27 +11,33 @@ import 'package:fl_clash/widgets/widgets.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'clipboard_autofill.dart';
 import 'custom/custom_proxy_edit.dart';
 
 /// Pastes node links, or an airport subscription URL answering with node
 /// links. Returns a summary to show, or null when nothing was added.
-Future<String?> showAddLocalNodeDialog(BuildContext context, WidgetRef ref) {
+Future<String?> showAddLocalNodeDialog(
+  BuildContext context,
+  WidgetRef ref,
+) async {
+  final initialText = await clipboardAutofillText(pickClipboardNodes);
   return dialogs.showCommonDialog<String>(
-    child: _AddLocalNodeDialog(ref: ref),
+    child: _AddLocalNodeDialog(ref: ref, initialText: initialText ?? ''),
   );
 }
 
 class _AddLocalNodeDialog extends StatefulWidget {
-  const _AddLocalNodeDialog({required this.ref});
+  const _AddLocalNodeDialog({required this.ref, this.initialText = ''});
 
   final WidgetRef ref;
+  final String initialText;
 
   @override
   State<_AddLocalNodeDialog> createState() => _AddLocalNodeDialogState();
 }
 
 class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
-  final _controller = TextEditingController();
+  late final _controller = TextEditingController(text: widget.initialText);
   String? _error;
   var _adding = false;
 

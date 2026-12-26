@@ -6,6 +6,7 @@ import 'package:fl_clash/pages/scan.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
+import 'package:fl_clash/views/profiles/clipboard_autofill.dart';
 import 'package:fl_clash/views/profiles/custom/custom.dart';
 import 'package:fl_clash/views/profiles/local_nodes.dart';
 import 'package:fl_clash/widgets/widgets.dart';
@@ -43,9 +44,12 @@ class AddProfileMenu extends ConsumerWidget {
   Future<void> _toAdd(BuildContext context, WidgetRef ref) async {
     final profilesAction = ref.read(profilesActionProvider.notifier);
     final appLocalizations = context.appLocalizations;
+    final initialUrl = await clipboardAutofillText(pickClipboardLink);
+    if (!context.mounted) return;
     final res = await showNamedUrlsForm(
       context,
       title: appLocalizations.importFromLink,
+      url: initialUrl ?? '',
       urlLabel: appLocalizations.link,
       batchTip: appLocalizations.batchLinkInputTip,
       urlValidator: (value) {

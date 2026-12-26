@@ -179,6 +179,20 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
           ref.read(speedTestSourceVersionProvider.notifier).bump();
         },
       ),
+      _optionsMenuItem(
+        glyph: AppGlyphs.speed,
+        label: '测速时长（本订阅）',
+        options: speedTestDurationOptions,
+        value: ModStore.speedTestSeconds(ref.watch(currentProfileIdProvider)),
+        textOf: (seconds) => '$seconds秒',
+        note: '每个订阅单独记，CF 节点启动慢可调长',
+        onSelected: (seconds) async {
+          final profileId = ref.read(currentProfileIdProvider);
+          if (profileId == null) return;
+          await ModStore.setSpeedTestSeconds(profileId, seconds);
+          ref.read(speedTestDurationVersionProvider.notifier).bump();
+        },
+      ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,
         label: '综合选择（延迟+速度）',
@@ -245,6 +259,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
     ref.watch(autoTestIntervalVersionProvider);
     ref.watch(delayTestUrlVersionProvider);
     ref.watch(speedTestSourceVersionProvider);
+    ref.watch(speedTestDurationVersionProvider);
     ref.watch(speedTestRunningVersionProvider);
     ref.watch(smartSelectVersionProvider);
     ref.watch(smartSortVersionProvider);

@@ -40,7 +40,7 @@ class ProxiesAction extends _$ProxiesAction {
 
   bool _autoSortArmed = false;
   Timer? _continuousTimer;
-  int _lastContinuousAt = 0;
+  int _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
   final Set<String> _autoTestingGroups = {};
   int? _seededProfileId;
   bool _smartApplying = false;
@@ -504,6 +504,7 @@ class ProxiesAction extends _$ProxiesAction {
 
   Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
     await _runDelayTests([(proxies: proxies, testUrl: testUrl)]);
+    _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
     _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
@@ -514,6 +515,7 @@ class ProxiesAction extends _$ProxiesAction {
     await _runDelayTests([
       for (final group in groups) (proxies: group.all, testUrl: group.testUrl),
     ]);
+    _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
     _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
@@ -767,6 +769,7 @@ class ProxiesAction extends _$ProxiesAction {
     unawaited(
       _runDelayTests([(proxies: leaves, testUrl: group.testUrl)]).then(
         (_) async {
+          _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
           await _autoSwitchInvalidSelected();
           await applySmartSelection();
         },
