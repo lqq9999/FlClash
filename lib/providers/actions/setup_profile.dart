@@ -141,6 +141,13 @@ class SetupProfileBuilder {
     }
   }
 
+  Future<void> refreshConfigDialers(int profileId, ProfileType type) async {
+    final path = type == ProfileType.custom
+        ? await appPath.getProfileSourcePath('$profileId')
+        : await appPath.getProfilePath('$profileId');
+    await _refreshConfigDialers(profileId, path);
+  }
+
   /// Mod rewrites ride a generated wrapper script: the user's own script
   /// runs first, then the local nodes this profile picked are injected
   /// under a select group of their own (and appended to any group whose

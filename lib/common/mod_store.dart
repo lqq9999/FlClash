@@ -506,6 +506,9 @@ class ModStore {
     return _configDialers[profileId]?[proxyName];
   }
 
+  static bool hasConfigDialers(int profileId) =>
+      _configDialers.containsKey(profileId);
+
   /// Whether the stored map changed, so callers bump the card version.
   static bool setConfigDialers(int profileId, Map<String, String> dialers) {
     final previous = _configDialers[profileId];

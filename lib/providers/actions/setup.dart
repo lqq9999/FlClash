@@ -166,6 +166,23 @@ class SetupAction extends _$SetupAction
     );
   }
 
+  final _configDialerLoads = <int>{};
+
+  /// A restored session applies nothing, so load card dialers on demand.
+  void ensureConfigDialers(int profileId) {
+    if (ModStore.hasConfigDialers(profileId) ||
+        !_configDialerLoads.add(profileId)) {
+      return;
+    }
+    final type =
+        ref.read(profileProvider(profileId))?.type ?? ProfileType.file;
+    unawaited(
+      _profileBuilder
+          .refreshConfigDialers(profileId, type)
+          .whenComplete(() => _configDialerLoads.remove(profileId)),
+    );
+  }
+
   Future<void> initStatus() async {
     observeService();
     if (_initialRun == null) await _restoreStatus();
@@ -177,6 +194,8 @@ class SetupAction extends _$SetupAction
       joined = _initialRun;
       await joined;
     }
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId != null) ensureConfigDialers(profileId);
   }
 
   Future<void> _restoreStatus() async {

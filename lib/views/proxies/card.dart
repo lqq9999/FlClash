@@ -428,6 +428,9 @@ class _ChainLine extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(chainDialersVersionProvider);
     final profileId = ref.watch(currentProfileIdProvider);
+    if (profileId != null && !ModStore.hasConfigDialers(profileId)) {
+      ref.read(setupActionProvider.notifier).ensureConfigDialers(profileId);
+    }
     final target =
         ModStore.chainDialerOf(profileId, proxy.name) ??
         ModStore.configDialerOf(profileId, proxy.name);
