@@ -156,43 +156,51 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,
-        label: speedTestRunning ? '速度测速中…' : '速度测速（当前组全测）',
+        label: '测真实速度',
         section: const PopupMenuSection(),
-        onPressed: () => speedTestCurrentGroup(context, ref),
-      ),
-      PopupMenuItem(
-        glyph: AppGlyphs.speed,
-        label: '速度测速（只测没结果的）',
-        onPressed: () =>
-            speedTestCurrentGroup(context, ref, onlyMissing: true),
-      ),
-      _optionsMenuItem(
-        glyph: AppGlyphs.speed,
-        label: '速度测速地址',
-        options: [for (final source in speedTestSources) source.id],
-        value: speedTestSourceById(ModStore.speedTestSourceId).id,
-        textOf: (id) => speedTestSourceById(id).name,
-        note:
-            'CF 节点推荐 Google/Firefox\n'
-            '其他三源经 CF 节点测不出速度',
-        onSelected: (id) async {
-          await ModStore.setSpeedTestSourceId(id);
-          ref.read(speedTestSourceVersionProvider.notifier).bump();
-        },
-      ),
-      _optionsMenuItem(
-        glyph: AppGlyphs.speed,
-        label: '测速时长（本订阅）',
-        options: speedTestDurationOptions,
-        value: ModStore.speedTestSeconds(ref.watch(currentProfileIdProvider)),
-        textOf: (seconds) => '$seconds秒',
-        note: '每个订阅单独记，CF 节点启动慢可调长',
-        onSelected: (seconds) async {
-          final profileId = ref.read(currentProfileIdProvider);
-          if (profileId == null) return;
-          await ModStore.setSpeedTestSeconds(profileId, seconds);
-          ref.read(speedTestDurationVersionProvider.notifier).bump();
-        },
+        subItems: [
+          PopupMenuItem(
+            glyph: AppGlyphs.speed,
+            label: speedTestRunning ? '速度测速中…' : '速度测速（当前组全测）',
+            onPressed: () => speedTestCurrentGroup(context, ref),
+          ),
+          PopupMenuItem(
+            glyph: AppGlyphs.speed,
+            label: '速度测速（只测没结果的）',
+            onPressed: () =>
+                speedTestCurrentGroup(context, ref, onlyMissing: true),
+          ),
+          _optionsMenuItem(
+            glyph: AppGlyphs.speed,
+            label: '速度测速地址',
+            options: [for (final source in speedTestSources) source.id],
+            value: speedTestSourceById(ModStore.speedTestSourceId).id,
+            textOf: (id) => speedTestSourceById(id).name,
+            note:
+                'CF 节点推荐 Google/Firefox\n'
+                '其他三源经 CF 节点测不出速度',
+            onSelected: (id) async {
+              await ModStore.setSpeedTestSourceId(id);
+              ref.read(speedTestSourceVersionProvider.notifier).bump();
+            },
+          ),
+          _optionsMenuItem(
+            glyph: AppGlyphs.speed,
+            label: '测速时长（本订阅）',
+            options: speedTestDurationOptions,
+            value: ModStore.speedTestSeconds(
+              ref.watch(currentProfileIdProvider),
+            ),
+            textOf: (seconds) => '$seconds秒',
+            note: '每个订阅单独记，CF 节点启动慢可调长',
+            onSelected: (seconds) async {
+              final profileId = ref.read(currentProfileIdProvider);
+              if (profileId == null) return;
+              await ModStore.setSpeedTestSeconds(profileId, seconds);
+              ref.read(speedTestDurationVersionProvider.notifier).bump();
+            },
+          ),
+        ],
       ),
       PopupMenuItem(
         glyph: AppGlyphs.speed,

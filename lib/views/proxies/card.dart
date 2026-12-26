@@ -68,7 +68,11 @@ class ProxyCard extends ConsumerWidget {
 
   Widget _buildProxyNameText(BuildContext context, WidgetRef ref) {
     ref.watch(proxyFlagsVersionProvider);
+    ref.watch(pinnedVersionProvider);
     final profileId = ref.watch(currentProfileIdProvider);
+    final manuallyPinned =
+        _speedEligible &&
+        ModStore.pinnedOf(profileId, groupName).contains(proxy.name);
     final displayName = _speedEligible
         ? ModStore.displayNameOf(profileId, proxy.name)
         : proxy.name;
@@ -85,27 +89,32 @@ class ProxyCard extends ConsumerWidget {
         );
       });
     }
-    if (type == ProxyCardType.compact) {
-      return SizedBox(
-        height: measure.textHeight(AppTextStyle.subheadline) * 1,
-        child: EmojiText(
-          displayName,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
-          style: AppTextStyle.subheadline.of(context),
+    final lines = type == ProxyCardType.compact ? 1 : 2;
+    final nameText = SizedBox(
+      height: measure.textHeight(AppTextStyle.subheadline) * lines,
+      child: EmojiText(
+        displayName,
+        maxLines: lines,
+        overflow: TextOverflow.ellipsis,
+        style: AppTextStyle.subheadline.of(context),
+      ),
+    );
+    if (!manuallyPinned) return nameText;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      spacing: 3,
+      children: [
+        Padding(
+          padding: const EdgeInsets.only(top: 3),
+          child: GlyphIcon(
+            AppGlyphs.pin,
+            size: 14,
+            color: context.colorScheme.primary,
+          ),
         ),
-      );
-    } else {
-      return SizedBox(
-        height: measure.textHeight(AppTextStyle.subheadline) * 2,
-        child: EmojiText(
-          displayName,
-          maxLines: 2,
-          overflow: TextOverflow.ellipsis,
-          style: AppTextStyle.subheadline.of(context),
-        ),
-      );
-    }
+        Expanded(child: nameText),
+      ],
+    );
   }
 
   void _handleSelect(WidgetRef ref) {
@@ -288,7 +297,7 @@ class ProxyCard extends ConsumerWidget {
       if (_speedEligible)
         PopupMenuItem(
           glyph: AppGlyphs.speed,
-          label: '速度测速',
+          label: '测真实速度',
           onPressed: () => speedTestSingle(context, ref, proxy),
         ),
       if (_speedEligible)

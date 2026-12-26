@@ -137,7 +137,7 @@ Future<void> _openProgressDialog(_SpeedSession session) async {
   }
   if (!session.finished && !session.reopenRequested) {
     dialogs.showBanner(
-      '速度测速在后台继续，点代理页菜单「速度测速中…」可查看或停止',
+      '速度测速在后台继续，点代理页菜单「测真实速度」里的「速度测速中…」可查看或停止',
     );
   }
 }
