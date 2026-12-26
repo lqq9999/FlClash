@@ -497,6 +497,29 @@ class ModStore {
     return chainDialers['$profileId|$proxyName'];
   }
 
+  // Config-bundled dialers by profile, read from the profile file at
+  // apply time for display only; a manual chain dialer wins over these.
+  static final Map<int, Map<String, String>> _configDialers = {};
+
+  static String? configDialerOf(int? profileId, String proxyName) {
+    if (profileId == null) return null;
+    return _configDialers[profileId]?[proxyName];
+  }
+
+  /// Whether the stored map changed, so callers bump the card version.
+  static bool setConfigDialers(int profileId, Map<String, String> dialers) {
+    final previous = _configDialers[profileId];
+    if (previous != null &&
+        previous.length == dialers.length &&
+        dialers.entries.every(
+          (entry) => previous[entry.key] == entry.value,
+        )) {
+      return false;
+    }
+    _configDialers[profileId] = dialers;
+    return true;
+  }
+
   static Map<String, String> chainDialersOfProfile(int? profileId) {
     if (profileId == null) return {};
     final prefix = '$profileId|';

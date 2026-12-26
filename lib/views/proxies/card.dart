@@ -165,24 +165,38 @@ class ProxyCard extends ConsumerWidget {
       return '未测速';
     }
 
+    final configDialer = ModStore.configDialerOf(profileId, proxy.name);
+    final manualDialer = ModStore.chainDialerOf(profileId, proxy.name);
+    String markedSubtitle(String name) {
+      final delay = delaySubtitle(name);
+      return name == configDialer ? '$delay · 配置自带' : delay;
+    }
+
     final res = await showNestedSheet<String>(
       context,
       builder: (context) => SelectionSheet<String>(
         title: '前置代理',
         sections: [
-          const SelectionSection(items: ['']),
+          SelectionSection(
+            items: [''],
+            subtitleBuilder: (_, item) => configDialer == null
+                ? null
+                : manualDialer == null
+                ? '实际用配置自带的 $configDialer'
+                : '取消手动后用配置自带的 $configDialer',
+          ),
           SelectionSection(
             label: appLocalizations.proxyGroup,
             items: [
               for (final group in groups)
                 if (!loops(group.name)) group.name,
             ],
-            subtitleBuilder: (_, item) => delaySubtitle(item),
+            subtitleBuilder: (_, item) => markedSubtitle(item),
           ),
           SelectionSection(
             label: '节点',
             items: nodeNames.toList(),
-            subtitleBuilder: (_, item) => delaySubtitle(item),
+            subtitleBuilder: (_, item) => markedSubtitle(item),
           ),
         ],
         labelBuilder: (item) => item.isEmpty ? appLocalizations.none : item,
@@ -413,10 +427,10 @@ class _ChainLine extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     ref.watch(chainDialersVersionProvider);
-    final target = ModStore.chainDialerOf(
-      ref.watch(currentProfileIdProvider),
-      proxy.name,
-    );
+    final profileId = ref.watch(currentProfileIdProvider);
+    final target =
+        ModStore.chainDialerOf(profileId, proxy.name) ??
+        ModStore.configDialerOf(profileId, proxy.name);
     final height = globalState.measure.textHeight(AppTextStyle.caption1);
     if (target == null) {
       return SizedBox(height: height);

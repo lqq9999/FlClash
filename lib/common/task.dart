@@ -42,6 +42,33 @@ String? _readTextFile(String path) {
   return utf8.decode(file.readAsBytesSync());
 }
 
+/// `dialer-proxy` by proxy name from a profile file, for card display;
+/// empty when the file is missing or unreadable as a config.
+Future<Map<String, String>> configDialersTask(String path) {
+  return compute(_configDialers, path);
+}
+
+Map<String, String> _configDialers(String path) {
+  try {
+    final content = _readTextFile(path);
+    if (content == null) return const {};
+    final document = loadPlainYaml(content);
+    if (document is! Map) return const {};
+    final proxies = document['proxies'];
+    if (proxies is! List) return const {};
+    return {
+      for (final proxy in proxies)
+        if (proxy is Map &&
+            proxy['name'] is String &&
+            proxy['dialer-proxy'] is String &&
+            (proxy['dialer-proxy'] as String).isNotEmpty)
+          proxy['name'] as String: proxy['dialer-proxy'] as String,
+    };
+  } catch (_) {
+    return const {};
+  }
+}
+
 Future<ClashConfig> clashConfigTask(Map<String, dynamic> data) async {
   return compute<Map<String, dynamic>, ClashConfig>(_buildClashConfig, data);
 }

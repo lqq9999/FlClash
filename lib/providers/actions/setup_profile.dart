@@ -107,6 +107,9 @@ class SetupProfileBuilder {
     final effectiveSource = profileId != null && type != ProfileType.custom
         ? await _withModWrapper(source, profileId, included)
         : source;
+    if (profileId != null) {
+      unawaited(_refreshConfigDialers(profileId, source.source));
+    }
     return effectiveSource.withPatch(
       recipePatchOf(
         PatchInputs(
@@ -127,6 +130,15 @@ class SetupProfileBuilder {
       ),
       hostEffects: !_ref.read(isDeveloperBuildProvider),
     );
+  }
+
+  /// The Core's node info carries no dialer, so the profile file's own
+  /// `dialer-proxy` entries are read back for the card chain line.
+  Future<void> _refreshConfigDialers(int profileId, String path) async {
+    final dialers = await configDialersTask(path);
+    if (ModStore.setConfigDialers(profileId, dialers)) {
+      _ref.read(chainDialersVersionProvider.notifier).bump();
+    }
   }
 
   /// Mod rewrites ride a generated wrapper script: the user's own script
