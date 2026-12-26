@@ -100,6 +100,7 @@ GroupsState _hideTimeoutProxies(Ref ref, GroupsState groups) {
   if (!hideTimeoutProxies) {
     return groups;
   }
+  ref.watch(pinnedVersionProvider);
   return groups.copyWith(
     value: computeHideTimeout(
       groups: groups.value,
@@ -107,6 +108,9 @@ GroupsState _hideTimeoutProxies(Ref ref, GroupsState groups) {
       delayMap: ref.watch(delayDataSourceProvider),
       selectedMap: ref.watch(selectedMapProvider),
       defaultTestUrl: ref.watch(realTestUrlProvider()),
+      pinnedByGroup: ModStore.pinnedByGroupOf(
+        ref.watch(currentProfileIdProvider),
+      ),
     ),
   );
 }

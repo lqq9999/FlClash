@@ -55,29 +55,30 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       ),
       _optionsMenuItem(
         glyph: AppGlyphs.sort,
-        label: appLocalizations.sort,
-        options: ProxiesSortType.values,
-        value: style.sortType,
-        textOf: (type) => switch (type) {
-          ProxiesSortType.none => appLocalizations.defaultText,
-          ProxiesSortType.delay => appLocalizations.delay,
-          ProxiesSortType.name => appLocalizations.name,
+        label: '排序方式',
+        options: ModSortMode.values,
+        value: ModStore.resolveSortMode(style.sortType.name),
+        textOf: (mode) => switch (mode) {
+          ModSortMode.smart => '综合',
+          ModSortMode.pinnedSmart => '手动置顶+综合',
+          ModSortMode.delay => appLocalizations.delay,
+          ModSortMode.speed => '真实速度',
+          ModSortMode.none => appLocalizations.defaultText,
+          ModSortMode.name => appLocalizations.name,
         },
-        onSelected: (type) {
-          if (ModStore.smartSort) {
-            ModStore.setSmartSort(false);
-            ref.read(smartSortVersionProvider.notifier).bump();
-          }
-          _updateStyle((state) => state.copyWith(sortType: type));
-        },
-      ),
-      PopupMenuItem(
-        glyph: AppGlyphs.speed,
-        label: '综合排序（延迟+速度）',
-        checked: ModStore.smartSort,
-        onPressed: () async {
-          await ModStore.setSmartSort(!ModStore.smartSort);
+        note: '置顶名单长按顶部策略组名设置',
+        onSelected: (mode) async {
+          await ModStore.setSortMode(mode);
           ref.read(smartSortVersionProvider.notifier).bump();
+          _updateStyle(
+            (state) => state.copyWith(
+              sortType: switch (mode) {
+                ModSortMode.delay => ProxiesSortType.delay,
+                ModSortMode.name => ProxiesSortType.name,
+                _ => ProxiesSortType.none,
+              },
+            ),
+          );
           ref.read(proxiesActionProvider.notifier).updateGroupsDebounce();
         },
       ),

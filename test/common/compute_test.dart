@@ -396,6 +396,90 @@ void main() {
       expect(result[0].all.map((p) => p.name).toList(), ['sub', 'p1', 'p2']);
     });
 
+    test('sortGroupsSmart puts pinned first in pin order, rest smart', () {
+      final result = sortGroupsSmart(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'p1', type: 'ss'),
+              Proxy(name: 'p2', type: 'ss'),
+              Proxy(name: 'p3', type: 'ss'),
+              Proxy(name: 'p4', type: 'ss'),
+            ],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {'p1': 100, 'p2': 100, 'p3': 100, 'p4': -1},
+        },
+        speedMap: {'p1': 10.0, 'p2': 5.0, 'p3': 1.0},
+        defaultTestUrl: 'http://test.com',
+        pinnedByGroup: {
+          'proxies': ['p4', 'p3', 'gone'],
+        },
+      );
+      // Pinned keep the given order even timed out; the rest smart-sort.
+      expect(result[0].all.map((p) => p.name).toList(), [
+        'p4',
+        'p3',
+        'p1',
+        'p2',
+      ]);
+    });
+
+    test('sortGroupsBySpeed layers fresh, stale, untested, failed', () {
+      const now = 100 * 24 * 60 * 60 * 1000;
+      const day = 24 * 60 * 60 * 1000;
+      final result = sortGroupsBySpeed(
+        groups: [
+          const Group(
+            name: 'proxies',
+            type: GroupType.Selector,
+            all: [
+              Proxy(name: 'failed', type: 'ss'),
+              Proxy(name: 'untested-slow', type: 'ss'),
+              Proxy(name: 'stale-fast', type: 'ss'),
+              Proxy(name: 'fresh-slow', type: 'ss'),
+              Proxy(name: 'untested-dead', type: 'ss'),
+              Proxy(name: 'fresh-fast', type: 'ss'),
+              Proxy(name: 'untested-fast', type: 'ss'),
+              Proxy(name: 'stale-slow', type: 'ss'),
+            ],
+          ),
+        ],
+        delayMap: {
+          'http://test.com': {
+            'fresh-fast': 200,
+            'fresh-slow': 100,
+            'untested-fast': 50,
+            'untested-slow': 300,
+            'untested-dead': -1,
+            'failed': 40,
+          },
+        },
+        speedEntries: {
+          'fresh-fast': (20.0, now - day),
+          'fresh-slow': (5.0, now - day),
+          'stale-fast': (30.0, now - 8 * day),
+          'stale-slow': (1.0, now - 8 * day),
+          'failed': (0.0, now - day),
+        },
+        defaultTestUrl: 'http://test.com',
+        nowMillis: now,
+      );
+      expect(result[0].all.map((p) => p.name).toList(), [
+        'fresh-fast',
+        'fresh-slow',
+        'stale-fast',
+        'stale-slow',
+        'untested-fast',
+        'untested-slow',
+        'untested-dead',
+        'failed',
+      ]);
+    });
+
     test('preserves group count in result', () {
       final multiGroups = [
         ...groups,
@@ -477,6 +561,7 @@ void main() {
       required List<Group> groups,
       required DelayMap delayMap,
       Map<String, String> selectedMap = const {},
+      Map<String, List<String>> pinnedByGroup = const {},
     }) {
       return computeHideTimeout(
         groups: groups,
@@ -484,6 +569,7 @@ void main() {
         delayMap: delayMap,
         selectedMap: selectedMap,
         defaultTestUrl: defaultTestUrl,
+        pinnedByGroup: pinnedByGroup,
       );
     }
 
@@ -533,6 +619,19 @@ void main() {
         'slow',
         'untested',
       ]);
+    });
+
+    test('keeps a timed-out pinned proxy, hides unpinned timeouts', () {
+      final groups = hide(
+        groups: [group],
+        delayMap: {
+          defaultTestUrl: {'fast': 120, 'slow': -1, 'untested': -1},
+        },
+        pinnedByGroup: {
+          'sel': ['slow'],
+        },
+      );
+      expect(groups.single.all.map((proxy) => proxy.name), ['fast', 'slow']);
     });
 
     test('keeps built-in adapters a delay probe cannot reach', () {

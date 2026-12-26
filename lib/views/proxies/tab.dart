@@ -14,6 +14,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'card.dart';
 import 'common.dart';
 import 'group_tabs.dart';
+import 'pinned_order.dart';
 import 'speed_test.dart';
 
 class ProxiesTabView extends ConsumerStatefulWidget {
@@ -206,7 +207,15 @@ class ProxiesTabViewState extends ConsumerState<ProxiesTabView>
                       top: context.contentTopPadding - context.appBarInset,
                       bottom: 16,
                     ),
-                    child: GroupTabs(controller: controller, groups: groups),
+                    child: GroupTabs(
+                      controller: controller,
+                      groups: groups,
+                      onLongPressGroup: (group) => showPinnedOrderSheet(
+                        context,
+                        ref,
+                        groupName: group.name,
+                      ),
+                    ),
                   ),
                   Expanded(
                     child: WidthBuilder(

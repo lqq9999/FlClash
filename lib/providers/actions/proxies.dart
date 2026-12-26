@@ -38,7 +38,6 @@ class ProxiesAction extends _$ProxiesAction {
 
   Completer<void> _groupsSnapshot = Completer<void>()..complete();
 
-  bool _autoSortArmed = false;
   Timer? _continuousTimer;
   int _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
   final Set<String> _autoTestingGroups = {};
@@ -221,24 +220,30 @@ class ProxiesAction extends _$ProxiesAction {
 
   Future<void> _buildGroups() async {
     try {
-      final styleSortType = ref.read(
-        proxiesStyleSettingProvider.select((state) => state.sortType),
+      final sortMode = ModStore.resolveSortMode(
+        ref.read(proxiesStyleSettingProvider).sortType.name,
       );
-      final sortType = _autoSortArmed && styleSortType == ProxiesSortType.none
-          ? ProxiesSortType.delay
-          : styleSortType;
-      final DelayMap delayMap =
-          sortType == ProxiesSortType.delay || ModStore.smartSort
-          ? ref.read(delayDataSourceProvider)
-          : const {};
+      final profileId = ref.read(currentProfileIdProvider);
       final groups = await ref
           .read(proxyWorkerProvider)
           .build(
-            sortType: sortType,
-            delayMap: delayMap,
-            smartSort: ModStore.smartSort,
-            speedMap: ModStore.smartSort
-                ? ModStore.speedMapOf(ref.read(currentProfileIdProvider))
+            sortType: switch (sortMode) {
+              ModSortMode.delay => ProxiesSortType.delay,
+              ModSortMode.name => ProxiesSortType.name,
+              _ => ProxiesSortType.none,
+            },
+            delayMap: ref.read(delayDataSourceProvider),
+            sortMode: sortMode,
+            speedMap:
+                sortMode == ModSortMode.smart ||
+                    sortMode == ModSortMode.pinnedSmart
+                ? ModStore.speedMapOf(profileId)
+                : const {},
+            speedEntries: sortMode == ModSortMode.speed
+                ? ModStore.speedEntriesOf(profileId)
+                : const {},
+            pinnedByGroup: sortMode == ModSortMode.pinnedSmart
+                ? ModStore.pinnedByGroupOf(profileId)
                 : const {},
             defaultTestUrl: ref.read(
               patchClashConfigProvider.select((state) => state.testUrl),
@@ -505,7 +510,6 @@ class ProxiesAction extends _$ProxiesAction {
   Future<void> delayTest(List<Proxy> proxies, [String? testUrl]) async {
     await _runDelayTests([(proxies: proxies, testUrl: testUrl)]);
     _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
-    _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
     await applySmartSelection();
@@ -516,7 +520,6 @@ class ProxiesAction extends _$ProxiesAction {
       for (final group in groups) (proxies: group.all, testUrl: group.testUrl),
     ]);
     _lastContinuousAt = DateTime.now().millisecondsSinceEpoch;
-    _autoSortArmed = true;
     ref.read(sortNumProvider.notifier).add();
     await _autoSwitchInvalidSelected();
     await applySmartSelection();

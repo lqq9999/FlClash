@@ -53,8 +53,10 @@ class ProxyWorker {
     required DelayMap delayMap,
     required Map<String, String> selectedMap,
     required String defaultTestUrl,
-    bool smartSort = false,
+    ModSortMode sortMode = ModSortMode.delay,
     Map<String, double> speedMap = const {},
+    Map<String, (double, int)> speedEntries = const {},
+    Map<String, List<String>> pinnedByGroup = const {},
   }) {
     if (_closed || _needsReset) {
       return Future.value(null);
@@ -68,8 +70,10 @@ class ProxyWorker {
       delayMap: delayMap,
       selectedMap: selectedMap,
       defaultTestUrl: defaultTestUrl,
-      smartSort: smartSort,
+      sortMode: sortMode,
       speedMap: speedMap,
+      speedEntries: speedEntries,
+      pinnedByGroup: pinnedByGroup,
     ));
     return completer.future;
   }
@@ -243,8 +247,10 @@ typedef _BuildRequest = ({
   DelayMap delayMap,
   Map<String, String> selectedMap,
   String defaultTestUrl,
-  bool smartSort,
+  ModSortMode sortMode,
   Map<String, double> speedMap,
+  Map<String, (double, int)> speedEntries,
+  Map<String, List<String>> pinnedByGroup,
 });
 
 typedef _GroupMetaPatch = ({
@@ -446,9 +452,13 @@ final class _ProxyWorkerState {
     _sent
       ..clear()
       ..addAll(nextSent);
-    // A smart-sorted build must not let the next none/name build reuse
+    // A mod-sorted build must not let the next none/name build reuse
     // its order as if it were already sorted that way.
-    _lastSortType = request.smartSort ? null : request.sortType;
+    _lastSortType = switch (request.sortMode) {
+      ModSortMode.delay || ModSortMode.none || ModSortMode.name =>
+        request.sortType,
+      _ => null,
+    };
     _dirtyMembers.clear();
     _dirtyMeta.clear();
 
@@ -543,14 +553,31 @@ final class _ProxyWorkerState {
     Set<String> rebuiltMembers,
   ) {
     final result = <String, Group>{};
-    if (request.smartSort) {
+    // Delay, default and by-name keep the upstream sort below; only
+    // the mod modes order here.
+    if (request.sortMode == ModSortMode.smart ||
+        request.sortMode == ModSortMode.pinnedSmart ||
+        request.sortMode == ModSortMode.speed) {
       final allUnsorted = [for (final name in orderedNames) _unsorted[name]!];
-      for (final group in sortGroupsSmart(
-        groups: allUnsorted,
-        delayMap: request.delayMap,
-        speedMap: request.speedMap,
-        defaultTestUrl: request.defaultTestUrl,
-      )) {
+      final sorted = switch (request.sortMode) {
+        ModSortMode.smart || ModSortMode.pinnedSmart => sortGroupsSmart(
+          groups: allUnsorted,
+          delayMap: request.delayMap,
+          speedMap: request.speedMap,
+          defaultTestUrl: request.defaultTestUrl,
+          pinnedByGroup: request.sortMode == ModSortMode.pinnedSmart
+              ? request.pinnedByGroup
+              : const {},
+        ),
+        ModSortMode.speed => sortGroupsBySpeed(
+          groups: allUnsorted,
+          delayMap: request.delayMap,
+          speedEntries: request.speedEntries,
+          defaultTestUrl: request.defaultTestUrl,
+        ),
+        _ => allUnsorted,
+      };
+      for (final group in sorted) {
         result[group.name] = group;
       }
       return result;

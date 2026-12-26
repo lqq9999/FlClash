@@ -140,6 +140,18 @@ class SmartSortVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Pinned-proxy list edits, same bump pattern.
+final pinnedVersionProvider = NotifierProvider<PinnedVersion, int>(
+  PinnedVersion.new,
+);
+
+class PinnedVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 /// Smart selection toggle edits, same bump pattern.
 final smartSelectVersionProvider = NotifierProvider<SmartSelectVersion, int>(
   SmartSelectVersion.new,

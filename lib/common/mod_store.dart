@@ -5,6 +5,10 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'speed_test.dart';
 
+/// How proxies order inside every group; one global pick. [none] and
+/// [name] are the upstream default (config order) and by-name orders.
+enum ModSortMode { smart, pinnedSmart, delay, speed, none, name }
+
 /// Mod-only settings kept in SharedPreferences under `mod_` keys, apart from
 /// the freezed config models so no codegen is needed. The whole preferences
 /// file rides along in the app backup, so these survive backup/restore.
@@ -155,16 +159,118 @@ class ModStore {
   /// on its card; null outside a test.
   static (int?, String, double)? liveSpeed;
 
-  /// Smart-sort proxies by delay+speed instead of the style sort type.
-  static bool? _smartSort;
+  /// Global proxy sort mode. Before it existed the smart-sort switch
+  /// and the upstream sort pick decided, so a missing mode migrates
+  /// from those: switch on becomes smart; switch off keeps the
+  /// upstream pick ([legacySortType] is its stored name), so an old
+  /// default or by-name order survives the upgrade.
+  static ModSortMode? _sortMode;
 
-  static bool get smartSort =>
-      _smartSort ?? _prefs?.getBool('mod_sort_by_speed') ?? false;
+  static ModSortMode get sortMode => resolveSortMode(null);
 
-  static Future<void> setSmartSort(bool value) async {
-    _smartSort = value;
+  static ModSortMode resolveSortMode(String? legacySortType) {
+    final cached = _sortMode;
+    if (cached != null) return cached;
+    final migrated = migrateSortMode(
+      stored: _prefs?.getString('mod_sort_mode'),
+      smartSwitch: _prefs?.getBool('mod_sort_by_speed') ?? false,
+      legacySortType: legacySortType,
+    );
+    // Without the legacy pick the migration is undecided; answer delay
+    // for now but do not cache it over a later informed call.
+    if (migrated == null) return ModSortMode.delay;
+    return _sortMode = migrated;
+  }
+
+  /// The migration above as a pure decision; null while undecided.
+  static ModSortMode? migrateSortMode({
+    required String? stored,
+    required bool smartSwitch,
+    required String? legacySortType,
+  }) {
+    final mode = ModSortMode.values.where((mode) => mode.name == stored);
+    if (mode.isNotEmpty) return mode.first;
+    if (smartSwitch) return ModSortMode.smart;
+    if (legacySortType == null) return null;
+    return switch (legacySortType) {
+      'none' => ModSortMode.none,
+      'name' => ModSortMode.name,
+      _ => ModSortMode.delay,
+    };
+  }
+
+  static Future<void> setSortMode(ModSortMode mode) async {
+    _sortMode = mode;
     await ensureLoaded();
-    await _prefs?.setBool('mod_sort_by_speed', value);
+    await _prefs?.setString('mod_sort_mode', mode.name);
+    await _prefs?.setBool(
+      'mod_sort_by_speed',
+      mode == ModSortMode.smart || mode == ModSortMode.pinnedSmart,
+    );
+  }
+
+  /// Manually pinned proxies per profile and group, in pin order:
+  /// "profileId|groupName" -> [proxyName]. Names that left the group
+  /// are ignored when sorting and dropped on the next editor save.
+  static Map<String, List<String>> get pinnedProxies {
+    final raw = _prefs?.getString('mod_pinned_proxies');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          entry.key: [
+            for (final value in entry.value as List) value.toString(),
+          ],
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static List<String> pinnedOf(int? profileId, String groupName) {
+    if (profileId == null) return const [];
+    return pinnedProxies['$profileId|$groupName'] ?? const [];
+  }
+
+  static Map<String, List<String>> pinnedByGroupOf(int? profileId) {
+    if (profileId == null) return const {};
+    final prefix = '$profileId|';
+    return {
+      for (final entry in pinnedProxies.entries)
+        if (entry.key.startsWith(prefix) && entry.value.isNotEmpty)
+          entry.key.substring(prefix.length): entry.value,
+    };
+  }
+
+  static Future<void> setPinned(
+    int profileId,
+    String groupName,
+    List<String> proxyNames,
+  ) async {
+    final map = pinnedProxies;
+    if (proxyNames.isEmpty) {
+      map.remove('$profileId|$groupName');
+    } else {
+      map['$profileId|$groupName'] = proxyNames;
+    }
+    await ensureLoaded();
+    await _prefs?.setString('mod_pinned_proxies', json.encode(map));
+  }
+
+  /// Every speed entry of one profile by proxy name, stale and failed
+  /// included, for the by-speed sort layers.
+  static Map<String, (double, int)> speedEntriesOf(int? profileId) {
+    if (profileId == null) return const {};
+    final prefix = '$profileId|';
+    return {
+      for (final entry in speedCache.entries)
+        if (entry.key.startsWith(prefix))
+          entry.key.substring(prefix.length): (
+            entry.value[0] as double,
+            entry.value[1] as int,
+          ),
+    };
   }
 
   // --- Smart selection (delay + speed), off unless the user enables it. ---
@@ -627,5 +733,6 @@ class ModStore {
     _delayCache = null;
     _speedCache = null;
     _smartSelect = null;
+    _sortMode = null;
   }
 }

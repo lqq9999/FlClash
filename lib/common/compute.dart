@@ -40,6 +40,7 @@ List<Group> sortGroupsSmart({
   required DelayMap delayMap,
   required Map<String, double> speedMap,
   required String defaultTestUrl,
+  Map<String, List<String>> pinnedByGroup = const {},
 }) {
   return [
     for (final group in groups)
@@ -54,6 +55,7 @@ List<Group> sortGroupsSmart({
                 const {},
             speedMap: speedMap,
             groupNames: {for (final g in groups) g.name},
+            pinnedNames: pinnedByGroup[group.name] ?? const [],
           ),
         ),
   ];
@@ -72,12 +74,32 @@ List<Proxy> sortRealProxiesSmart({
   required Map<String, int?> delays,
   required Map<String, double> speedMap,
   required Set<String> groupNames,
+  List<String> pinnedNames = const [],
 }) {
   final real = [
     for (final proxy in proxies)
       if (isRealProxy(proxy, groupNames)) proxy,
   ];
   if (real.length <= 1) return proxies;
+  final pinned = <Proxy>[];
+  final rest = [...real];
+  for (final name in pinnedNames) {
+    final index = rest.indexWhere((proxy) => proxy.name == name);
+    if (index >= 0) pinned.add(rest.removeAt(index));
+  }
+  final sorted = [...pinned, ..._smartOrder(rest, delays, speedMap)];
+  var index = 0;
+  return EqualUnmodifiableListView<Proxy>([
+    for (final proxy in proxies)
+      isRealProxy(proxy, groupNames) ? sorted[index++] : proxy,
+  ]);
+}
+
+List<Proxy> _smartOrder(
+  List<Proxy> real,
+  Map<String, int?> delays,
+  Map<String, double> speedMap,
+) {
   final indexed = real.indexed.toList();
   int delayOf((int, Proxy) entry) => delays[entry.$2.name] ?? 0;
   final live = [
@@ -142,9 +164,80 @@ List<Proxy> sortRealProxiesSmart({
     tierSorted.addAll(band);
     bandStart = bandEnd;
   }
-  final sorted = [
+  return [
     for (final entry in [...tierSorted, ...outside, ...dead]) entry.$2,
   ];
+}
+
+/// By measured download speed, in layers: fresh results (within 7
+/// days) first, then stale ones, then never tested by delay, then
+/// failed tests last. Equal speeds put the lower delay first.
+List<Group> sortGroupsBySpeed({
+  required List<Group> groups,
+  required DelayMap delayMap,
+  required Map<String, (double, int)> speedEntries,
+  required String defaultTestUrl,
+  int? nowMillis,
+}) {
+  final now = nowMillis ?? DateTime.now().millisecondsSinceEpoch;
+  return [
+    for (final group in groups)
+      if (group.name.contains('全部节点') || group.name.contains('所有节点'))
+        group
+      else
+        group.copyWith(
+          all: sortRealProxiesBySpeed(
+            proxies: group.all,
+            delays:
+                delayMap[group.testUrl.takeFirstValid([defaultTestUrl])] ??
+                const {},
+            speedEntries: speedEntries,
+            groupNames: {for (final g in groups) g.name},
+            nowMillis: now,
+          ),
+        ),
+  ];
+}
+
+List<Proxy> sortRealProxiesBySpeed({
+  required List<Proxy> proxies,
+  required Map<String, int?> delays,
+  required Map<String, (double, int)> speedEntries,
+  required Set<String> groupNames,
+  required int nowMillis,
+}) {
+  final real = [
+    for (final proxy in proxies)
+      if (isRealProxy(proxy, groupNames)) proxy,
+  ];
+  if (real.length <= 1) return proxies;
+  final freshWindow = const Duration(days: 7).inMilliseconds;
+  int layerOf(Proxy proxy) {
+    final entry = speedEntries[proxy.name];
+    if (entry == null) return 2;
+    if (entry.$1 <= 0) return 3;
+    return nowMillis - entry.$2 <= freshWindow ? 0 : 1;
+  }
+
+  int delayRank(Proxy proxy) {
+    final delay = delays[proxy.name] ?? 0;
+    return delay > 0 ? delay : 1 << 30;
+  }
+
+  final indexed = real.indexed.toList()
+    ..sort((a, b) {
+      final byLayer = layerOf(a.$2).compareTo(layerOf(b.$2));
+      if (byLayer != 0) return byLayer;
+      if (layerOf(a.$2) <= 1) {
+        final bySpeed = speedEntries[b.$2.name]!.$1.compareTo(
+          speedEntries[a.$2.name]!.$1,
+        );
+        if (bySpeed != 0) return bySpeed;
+      }
+      final byDelay = delayRank(a.$2).compareTo(delayRank(b.$2));
+      return byDelay != 0 ? byDelay : a.$1.compareTo(b.$1);
+    });
+  final sorted = [for (final entry in indexed) entry.$2];
   var index = 0;
   return EqualUnmodifiableListView<Proxy>([
     for (final proxy in proxies)
@@ -236,6 +329,7 @@ List<Group> computeHideTimeout({
   required DelayMap delayMap,
   required Map<String, String> selectedMap,
   required String defaultTestUrl,
+  Map<String, List<String>> pinnedByGroup = const {},
 }) {
   if (delayMap.isEmpty) {
     return groups;
@@ -259,9 +353,11 @@ List<Group> computeHideTimeout({
       }
       // Subgroups stay: hiding one takes away the only way to choose it
       // where the mode does not show it on its own. The selected real proxy
-      // hides like any other.
+      // hides like any other. A manually pinned proxy stays too: the
+      // user put it in front on purpose.
       if (allGroups.getGroup(proxy.name) != null ||
-          _unprobeableProxyTypes.contains(proxy.type)) {
+          _unprobeableProxyTypes.contains(proxy.type) ||
+          (pinnedByGroup[group.name]?.contains(proxy.name) ?? false)) {
         visible?.add(proxy);
         continue;
       }

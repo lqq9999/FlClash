@@ -16,10 +16,16 @@ const _tabPadding = 16.0;
 /// built: each chip's width comes from its label, so the strip can scroll to
 /// one it has not built.
 class GroupTabs extends StatefulWidget {
-  const GroupTabs({super.key, required this.controller, required this.groups});
+  const GroupTabs({
+    super.key,
+    required this.controller,
+    required this.groups,
+    required this.onLongPressGroup,
+  });
 
   final TabController controller;
   final List<Group> groups;
+  final ValueChanged<Group> onLongPressGroup;
 
   @override
   State<GroupTabs> createState() => _GroupTabsState();
@@ -172,6 +178,7 @@ class _GroupTabsState extends State<GroupTabs> {
             index: index,
             selected: _selected,
             onPressed: () => _select(index),
+            onLongPress: () => widget.onLongPressGroup(groups[index]),
           ),
         ),
         childCount: groups.length,
@@ -363,12 +370,14 @@ class _GroupTab extends StatefulWidget {
     required this.index,
     required this.selected,
     required this.onPressed,
+    required this.onLongPress,
   });
 
   final String name;
   final int index;
   final ValueListenable<int> selected;
   final VoidCallback onPressed;
+  final VoidCallback onLongPress;
 
   @override
   State<_GroupTab> createState() => _GroupTabState();
@@ -411,25 +420,29 @@ class _GroupTabState extends State<_GroupTab> {
   Widget build(BuildContext context) {
     final selected = _isSelected;
     final colorScheme = context.colorScheme;
-    return Card(
-      isSelected: selected,
-      fillsSelection: true,
-      shape: AppShape.full,
-      padding: const EdgeInsets.symmetric(horizontal: _tabPadding),
-      onPressed: widget.onPressed,
-      child: AnimatedDefaultTextStyle(
-        duration: midDuration,
-        style: AppTextStyle.subheadline
-            .of(context, emphasized: true)
-            .copyWith(
-              color: selected
-                  ? colorScheme.onPrimary
-                  : colorScheme.onSurfaceVariant,
-            ),
-        child: EmojiText(
-          widget.name,
-          maxLines: 1,
-          overflow: TextOverflow.ellipsis,
+    return GestureDetector(
+      onLongPress: widget.onLongPress,
+      onSecondaryTap: widget.onLongPress,
+      child: Card(
+        isSelected: selected,
+        fillsSelection: true,
+        shape: AppShape.full,
+        padding: const EdgeInsets.symmetric(horizontal: _tabPadding),
+        onPressed: widget.onPressed,
+        child: AnimatedDefaultTextStyle(
+          duration: midDuration,
+          style: AppTextStyle.subheadline
+              .of(context, emphasized: true)
+              .copyWith(
+                color: selected
+                    ? colorScheme.onPrimary
+                    : colorScheme.onSurfaceVariant,
+              ),
+          child: EmojiText(
+            widget.name,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
         ),
       ),
     );
