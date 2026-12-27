@@ -15,6 +15,7 @@ import 'package:flutter/rendering.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../profiles/custom/custom_proxy_edit.dart';
 import 'exit_geo.dart';
 import 'proxy_info.dart';
 import 'speed_test.dart';
@@ -72,10 +73,20 @@ class ProxyCard extends ConsumerWidget {
   Widget _buildProxyNameText(BuildContext context, WidgetRef ref) {
     ref.watch(proxyFlagsVersionProvider);
     ref.watch(pinnedVersionProvider);
+    ref.watch(proxyOverridesVersionProvider);
     final profileId = ref.watch(currentProfileIdProvider);
     final manuallyPinned =
         _speedEligible &&
         ModStore.pinnedOf(profileId, groupName).contains(proxy.name);
+    final temporarilyEdited =
+        _speedEligible &&
+        (ModStore.proxyOverrideOf(profileId, proxy.name) != null ||
+            ModStore.providerProxyOverrideOf(
+                  profileId,
+                  proxy.providerName,
+                  proxy.name,
+                ) !=
+                null);
     final displayName = _speedEligible
         ? ModStore.displayNameOf(profileId, proxy.name)
         : proxy.name;
@@ -102,20 +113,30 @@ class ProxyCard extends ConsumerWidget {
         style: AppTextStyle.subheadline.of(context),
       ),
     );
-    if (!manuallyPinned) return nameText;
+    if (!manuallyPinned && !temporarilyEdited) return nameText;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       spacing: 3,
       children: [
-        Padding(
-          padding: const EdgeInsets.only(top: 3),
-          child: GlyphIcon(
-            AppGlyphs.pin,
-            size: 14,
-            color: context.colorScheme.primary,
+        if (manuallyPinned)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: GlyphIcon(
+              AppGlyphs.pin,
+              size: 14,
+              color: context.colorScheme.primary,
+            ),
           ),
-        ),
-        Expanded(child: nameText),
+        Flexible(child: nameText),
+        if (temporarilyEdited)
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: GlyphIcon(
+              AppGlyphs.edit,
+              size: 14,
+              color: context.colorScheme.primary,
+            ),
+          ),
       ],
     );
   }
@@ -267,6 +288,250 @@ class ProxyCard extends ConsumerWidget {
         .applyProfileDebounce(silence: true);
   }
 
+  /// Proxies pulled with the subscription: declared in the profile
+  /// file, or fetched by one of its providers.
+  bool _tempEditEligible(WidgetRef ref, {required bool isCustomProfile}) {
+    if (isCustomProfile || !_speedEligible) return false;
+    if (proxy.providerName != null) return true;
+    return ModStore.isConfigProxy(
+      ref.read(currentProfileIdProvider),
+      proxy.name,
+    );
+  }
+
+  /// Included extra nodes edit where they live: not in the profile
+  /// file, no provider, and picked into this profile.
+  bool _extraEditEligible(WidgetRef ref, {required bool isCustomProfile}) {
+    if (isCustomProfile || !_speedEligible || proxy.providerName != null) {
+      return false;
+    }
+    final profileId = ref.read(currentProfileIdProvider);
+    if (ModStore.isConfigProxy(profileId, proxy.name)) return false;
+    final original = extraNodeOriginalName(proxy.name);
+    return ModStore.includedLocalNodesOf(
+      profileId,
+    ).any((key) => key.endsWith('|$original'));
+  }
+
+  bool _hasTempEdit(WidgetRef ref) {
+    final profileId = ref.read(currentProfileIdProvider);
+    return ModStore.proxyOverrideOf(profileId, proxy.name) != null ||
+        ModStore.providerProxyOverrideOf(
+              profileId,
+              proxy.providerName,
+              proxy.name,
+            ) !=
+            null;
+  }
+
+  void _applyAfterOverrideChange(WidgetRef ref) {
+    ref.read(proxyOverridesVersionProvider.notifier).bump();
+    // A running speed test or exit-geo query restores the config with
+    // a forced apply when it ends, which picks the change up then.
+    if (!ModStore.speedTestRunning &&
+        ref.read(coreStatusProvider) == CoreStatus.connected) {
+      ref
+          .read(setupActionProvider.notifier)
+          .applyProfileDebounce(silence: true);
+    }
+  }
+
+  /// True when editing may proceed. The notice shows every time until
+  /// the user permanently dismisses it.
+  Future<bool> _confirmTempEditNotice(BuildContext context) async {
+    if (ModStore.tempEditNoticeDismissed) return true;
+    final choice = await dialogs.showCommonDialog<String>(
+      context: context,
+      child: Builder(
+        builder: (context) => AlertDialog(
+          title: '临时编辑说明',
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop('once'),
+              child: const Text('这次关闭告知，继续编辑'),
+            ),
+            TextButton(
+              onPressed: () => Navigator.of(context).pop('always'),
+              child: const Text('永久关闭告知，继续编辑'),
+            ),
+          ],
+          child: const Text(
+            '这是随订阅拉过来的节点，改动只存在你手机本地，不会改订阅那边。'
+            '刷新订阅后，只要节点名字没变，你的改动还会继续套上；'
+            '编辑过的节点名字后面有小铅笔标记。想还原，长按选「恢复原样」。'
+            '名字不能改，策略组靠它找这个节点。',
+          ),
+        ),
+      ),
+    );
+    if (choice == 'always') {
+      await ModStore.setTempEditNoticeDismissed();
+    }
+    return choice != null;
+  }
+
+  Future<void> _handleTempEdit(BuildContext context, WidgetRef ref) async {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return;
+    if (!await _confirmTempEditNotice(context)) return;
+    final providerName = proxy.providerName;
+    final providerOverride = ModStore.providerProxyOverrideOf(
+      profileId,
+      providerName,
+      proxy.name,
+    );
+    var definition =
+        providerOverride?.edited ??
+        ModStore.proxyOverrideOf(profileId, proxy.name);
+    Map<String, dynamic>? original = providerOverride?.original;
+    if (definition == null) {
+      try {
+        definition = await ref
+            .read(coreHandlerProvider)
+            .api
+            .proxyDefinition(proxy.name);
+      } catch (_) {}
+      original = definition;
+    }
+    if (definition == null) {
+      dialogs.showBanner(
+        '内核没返回这个节点的参数，编辑不了',
+        level: BannerLevel.warning,
+      );
+      return;
+    }
+    if (!context.mounted) return;
+    await showNestedFormSheet<CustomProxy>(
+      context: context,
+      profileId: null,
+      overrides: [
+        customProxyProvider.overrideWithBuild(
+          (_, _) => CustomProxy(
+            id: 1,
+            definition: {...definition!, 'name': proxy.name},
+          ),
+        ),
+      ],
+      currentOf: (ref) => ref.read(customProxyProvider),
+      formBuilder: (_) => EditCustomProxyView(
+        lockName: true,
+        note: '临时编辑：改动存在本地，刷新订阅后还在；名字不能改，'
+            '策略组靠它找这个节点。想还原长按选「恢复原样」',
+        onSaveDefinition: (edited) async {
+          if (providerName != null) {
+            await ModStore.setProviderProxyOverride(
+              profileId,
+              providerName,
+              proxy.name,
+              (original: original ?? edited, edited: edited),
+            );
+          } else {
+            await ModStore.setProxyOverride(profileId, proxy.name, edited);
+          }
+          _applyAfterOverrideChange(ref);
+          return null;
+        },
+      ),
+    );
+  }
+
+  /// Extra nodes save back into their source, exactly like the manage
+  /// page: a rename carries the include picks and chain dialers over.
+  Future<void> _handleExtraEdit(BuildContext context, WidgetRef ref) async {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return;
+    final original = extraNodeOriginalName(proxy.name);
+    final picked = ModStore.includedLocalNodesOf(profileId);
+    final action = ref.read(profilesActionProvider.notifier);
+    final candidates =
+        <({int sourceId, Map<String, dynamic> node, List<String> others})>[];
+    for (final group in await action.localNodeGroups()) {
+      for (final node in group.nodes) {
+        final name = node['name'].toString();
+        if (name == original &&
+            picked.contains(
+              ProfilesAction.includedNodeKey(group.profile.id, name),
+            )) {
+          candidates.add((
+            sourceId: group.profile.id,
+            node: node,
+            others: [
+              for (final other in group.nodes)
+                if (other['name'].toString() != name)
+                  other['name'].toString(),
+            ],
+          ));
+        }
+      }
+    }
+    if (candidates.isEmpty) {
+      dialogs.showBanner(
+        '找不到这个额外节点的来源，编辑不了',
+        level: BannerLevel.warning,
+      );
+      return;
+    }
+    final target =
+        candidates[extraNodeCandidateIndex(proxy.name, candidates.length)];
+    final oldName = target.node['name'].toString();
+    final isSubscription = ModStore.localNodeSources.containsKey(
+      '${target.sourceId}',
+    );
+    if (!context.mounted) return;
+    await showNestedFormSheet<CustomProxy>(
+      context: context,
+      profileId: null,
+      overrides: [
+        customProxyProvider.overrideWithBuild(
+          (_, _) => CustomProxy(
+            id: 1,
+            definition: Map<String, dynamic>.from(target.node),
+          ),
+        ),
+      ],
+      currentOf: (ref) => ref.read(customProxyProvider),
+      formBuilder: (_) => EditCustomProxyView(
+        otherNames: target.others.toSet(),
+        note: isSubscription
+            ? '这是节点订阅里的节点，刷新节点后，编辑会被订阅内容覆盖'
+            : null,
+        onSaveDefinition: (definition) async {
+          try {
+            await action.updateLocalNode(
+              oldName,
+              definition,
+              target.sourceId,
+            );
+            return null;
+          } catch (error) {
+            return compactError(error);
+          }
+        },
+      ),
+    );
+  }
+
+  Future<void> _handleRestoreOriginal(WidgetRef ref) async {
+    final profileId = ref.read(currentProfileIdProvider);
+    if (profileId == null) return;
+    if (proxy.providerName != null) {
+      await ModStore.setProviderProxyOverride(
+        profileId,
+        proxy.providerName!,
+        proxy.name,
+        null,
+      );
+    } else {
+      await ModStore.setProxyOverride(profileId, proxy.name, null);
+    }
+    _applyAfterOverrideChange(ref);
+    dialogs.showBanner('已恢复原样');
+  }
+
   List<PopupMenuItem> _menuItems(
     BuildContext context,
     WidgetRef ref, {
@@ -328,6 +593,25 @@ class ProxyCard extends ConsumerWidget {
           label: '修改国旗',
           onPressed: () =>
               showModifyFlag(context, ref, proxy: proxy, groupName: groupName),
+        ),
+      if (_extraEditEligible(ref, isCustomProfile: isCustomProfile))
+        PopupMenuItem(
+          glyph: AppGlyphs.edit,
+          label: '编辑',
+          onPressed: () => _handleExtraEdit(context, ref),
+        ),
+      if (_tempEditEligible(ref, isCustomProfile: isCustomProfile))
+        PopupMenuItem(
+          glyph: AppGlyphs.edit,
+          label: '临时编辑',
+          onPressed: () => _handleTempEdit(context, ref),
+        ),
+      if (_tempEditEligible(ref, isCustomProfile: isCustomProfile) &&
+          _hasTempEdit(ref))
+        PopupMenuItem(
+          glyph: AppGlyphs.undo,
+          label: '恢复原样',
+          onPressed: () => _handleRestoreOriginal(ref),
         ),
       if (_speedEligible)
         PopupMenuItem(
@@ -401,6 +685,8 @@ class ProxyCard extends ConsumerWidget {
           );
     return Consumer(
       builder: (context, ref, _) {
+        ref.watch(chainDialersVersionProvider);
+        ref.watch(proxyOverridesVersionProvider);
         final inUse = ref.watch(
           selectedProxyNameProvider(
             groupName,

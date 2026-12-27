@@ -42,30 +42,42 @@ String? _readTextFile(String path) {
   return utf8.decode(file.readAsBytesSync());
 }
 
-/// `dialer-proxy` by proxy name from a profile file, for card display;
+/// What a profile file itself declares: its proxy names and their
+/// `dialer-proxy` entries, for card display and temporary editing;
 /// empty when the file is missing or unreadable as a config.
-Future<Map<String, String>> configDialersTask(String path) {
-  return compute(_configDialers, path);
+Future<({Set<String> names, Map<String, String> dialers})> configProxiesTask(
+  String path,
+) {
+  return compute(_configProxies, path);
 }
 
-Map<String, String> _configDialers(String path) {
+({Set<String> names, Map<String, String> dialers}) _configProxies(
+  String path,
+) {
   try {
     final content = _readTextFile(path);
-    if (content == null) return const {};
+    if (content == null) return (names: const {}, dialers: const {});
     final document = loadPlainYaml(content);
-    if (document is! Map) return const {};
+    if (document is! Map) return (names: const {}, dialers: const {});
     final proxies = document['proxies'];
-    if (proxies is! List) return const {};
-    return {
-      for (final proxy in proxies)
-        if (proxy is Map &&
-            proxy['name'] is String &&
-            proxy['dialer-proxy'] is String &&
-            (proxy['dialer-proxy'] as String).isNotEmpty)
-          proxy['name'] as String: proxy['dialer-proxy'] as String,
-    };
+    if (proxies is! List) return (names: const {}, dialers: const {});
+    return (
+      names: {
+        for (final proxy in proxies)
+          if (proxy is Map && proxy['name'] is String)
+            proxy['name'] as String,
+      },
+      dialers: {
+        for (final proxy in proxies)
+          if (proxy is Map &&
+              proxy['name'] is String &&
+              proxy['dialer-proxy'] is String &&
+              (proxy['dialer-proxy'] as String).isNotEmpty)
+            proxy['name'] as String: proxy['dialer-proxy'] as String,
+      },
+    );
   } catch (_) {
-    return const {};
+    return (names: const {}, dialers: const {});
   }
 }
 

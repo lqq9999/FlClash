@@ -47,6 +47,7 @@ export 'proxy_flag.dart';
 export 'provider_reader.dart';
 export 'proxy.dart';
 export 'proxy_index.dart';
+export 'proxy_override.dart';
 export 'recipe.dart';
 export 'request.dart';
 export 'search.dart';

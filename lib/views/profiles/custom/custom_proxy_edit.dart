@@ -99,6 +99,7 @@ class EditCustomProxyView extends ConsumerStatefulWidget {
     this.onSaveDefinition,
     this.otherNames = const {},
     this.note,
+    this.lockName = false,
   });
 
   /// When set, saving hands the definition here instead of the custom
@@ -109,6 +110,10 @@ class EditCustomProxyView extends ConsumerStatefulWidget {
   final Set<String> otherNames;
 
   final String? note;
+
+  /// The name stays as pulled: groups reference it, so a temporary
+  /// edit shows it read-only and quick-edit fills keep it.
+  final bool lockName;
 
   @override
   ConsumerState<EditCustomProxyView> createState() =>
@@ -208,7 +213,9 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
 
   void _fillFromLink(Map<String, dynamic> definition) {
     final current = ref.read(customProxyProvider);
-    final named = (definition['name'] ?? '') == '' && current.name.isNotEmpty
+    final named =
+        (widget.lockName || (definition['name'] ?? '') == '') &&
+            current.name.isNotEmpty
         ? {...definition, 'name': current.name}
         : importedCustomProxies(
             [definition],
@@ -747,15 +754,21 @@ class _EditCustomProxyViewState extends ConsumerState<EditCustomProxyView> {
                 child: generateSection(
                   title: appLocalizations.basicInfo,
                   items: [
-                    _buildTextItem(
-                      title: appLocalizations.name,
-                      key: 'name',
-                      value: proxy.name,
-                      maxLength: TextInputLimits.proxyName,
-                      hintText: appLocalizations.name,
-                      policyName: true,
-                      invalid: nameInvalid,
-                    ),
+                    if (widget.lockName)
+                      FormRow(
+                        title: appLocalizations.name,
+                        trailing: Text(proxy.name),
+                      )
+                    else
+                      _buildTextItem(
+                        title: appLocalizations.name,
+                        key: 'name',
+                        value: proxy.name,
+                        maxLength: TextInputLimits.proxyName,
+                        hintText: appLocalizations.name,
+                        policyName: true,
+                        invalid: nameInvalid,
+                      ),
                     ProxyPickerFieldRow(
                       title: appLocalizations.proxyType,
                       value: proxy.type,

@@ -189,6 +189,17 @@ class SmartSelectVersion extends Notifier<int> {
   void bump() => state++;
 }
 
+/// Temporary proxy edit saves and restores, same bump pattern.
+final proxyOverridesVersionProvider =
+    NotifierProvider<ProxyOverridesVersion, int>(ProxyOverridesVersion.new);
+
+class ProxyOverridesVersion extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void bump() => state++;
+}
+
 class WebdavAutoDaysNotifier extends Notifier<int> {
   @override
   int build() {

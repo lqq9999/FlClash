@@ -135,8 +135,16 @@ class SetupProfileBuilder {
   /// The Core's node info carries no dialer, so the profile file's own
   /// `dialer-proxy` entries are read back for the card chain line.
   Future<void> _refreshConfigDialers(int profileId, String path) async {
-    final dialers = await configDialersTask(path);
-    if (ModStore.setConfigDialers(profileId, dialers)) {
+    final declared = await configProxiesTask(path);
+    final dialersChanged = ModStore.setConfigDialers(
+      profileId,
+      declared.dialers,
+    );
+    final namesChanged = ModStore.setConfigProxyNames(
+      profileId,
+      declared.names,
+    );
+    if (dialersChanged || namesChanged) {
       _ref.read(chainDialersVersionProvider.notifier).bump();
     }
   }
@@ -160,6 +168,19 @@ class SetupProfileBuilder {
     List<Map<String, dynamic>> included,
   ) async {
     final dialers = ModStore.chainDialersOfProfile(profileId);
+    final overrides = ModStore.proxyOverridesOfProfile(profileId);
+    final providerOverrides = {
+      for (final entry
+          in ModStore.providerProxyOverridesOfProfile(profileId).entries)
+        entry.key: [
+          for (final item in entry.value)
+            ...providerOverrideExprs(
+              name: item.name,
+              original: item.original,
+              edited: item.edited,
+            ),
+        ],
+    };
     final healthUrl = delayTestUrlOptionById(ModStore.delayTestUrlId).url;
     final userScript = source.script == null
         ? ''
@@ -169,6 +190,35 @@ class SetupProfileBuilder {
       ..writeln(
         '  if (__modUserMain) { var __r = __modUserMain(config); '
         'if (__r) config = __r; }',
+      )
+      ..writeln('  var __overrides = ${json.encode(overrides)};')
+      ..writeln(
+        '  if (config && Array.isArray(config.proxies)) {'
+        ' for (var i = 0; i < config.proxies.length; i++) {'
+        ' var p = config.proxies[i];'
+        ' if (p && __overrides[p.name]) {'
+        ' var __o = {};'
+        ' for (var k in __overrides[p.name]) __o[k] = __overrides[p.name][k];'
+        ' __o.name = p.name;'
+        ' config.proxies[i] = __o; }'
+        ' } }',
+      )
+      ..writeln(
+        '  var __providerOverrides = ${json.encode(providerOverrides)};',
+      )
+      ..writeln(
+        '  if (config && config["proxy-providers"]) {'
+        ' for (var __pn in __providerOverrides) {'
+        ' var __pp = config["proxy-providers"][__pn];'
+        ' if (!__pp || typeof __pp !== "object") continue;'
+        ' if (!__pp.override || typeof __pp.override !== "object")'
+        ' __pp.override = {};'
+        ' if (!Array.isArray(__pp.override["override-expr"]))'
+        ' __pp.override["override-expr"] = [];'
+        ' __pp.override["override-expr"] ='
+        ' __pp.override["override-expr"].concat('
+        '__providerOverrides[__pn]);'
+        ' } }',
       )
       ..writeln('  var __included = ${json.encode(included)};')
       ..writeln(

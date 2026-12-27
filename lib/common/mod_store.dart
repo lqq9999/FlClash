@@ -825,6 +825,203 @@ class ModStore {
     }
   }
 
+  // --- Temporary edits of profile-file proxies: "profileId|proxyName"
+  // -> full definition. A mod_ key, so WebDAV backup carries them;
+  // the wrapper script swaps them in by name on every apply, so a
+  // subscription refresh pulling the same name keeps the edit. ---
+  static Map<String, Map<String, dynamic>> get _proxyOverrides {
+    final raw = _prefs?.getString('mod_proxy_overrides');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is Map)
+            entry.key: Map<String, dynamic>.from(entry.value as Map),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static Map<String, dynamic>? proxyOverrideOf(
+    int? profileId,
+    String proxyName,
+  ) {
+    if (profileId == null) return null;
+    return _proxyOverrides['$profileId|$proxyName'];
+  }
+
+  static Map<String, Map<String, dynamic>> proxyOverridesOfProfile(
+    int? profileId,
+  ) {
+    if (profileId == null) return {};
+    final prefix = '$profileId|';
+    return {
+      for (final entry in _proxyOverrides.entries)
+        if (entry.key.startsWith(prefix))
+          entry.key.substring(prefix.length): entry.value,
+    };
+  }
+
+  /// Null [definition] restores the pulled proxy as-is.
+  static Future<void> setProxyOverride(
+    int profileId,
+    String proxyName,
+    Map<String, dynamic>? definition,
+  ) async {
+    final map = _proxyOverrides;
+    if (definition == null) {
+      map.remove('$profileId|$proxyName');
+    } else {
+      map['$profileId|$proxyName'] = {...definition, 'name': proxyName};
+    }
+    await ensureLoaded();
+    await _prefs?.setString('mod_proxy_overrides', json.encode(map));
+  }
+
+  // --- Temporary edits of provider proxies, same idea keyed
+  // "profileId|providerName|proxyName" -> {original, edited}. The
+  // wrapper turns them into override-expr lines; the original is kept
+  // so fields the edit dropped can be deleted again. ---
+  static Map<
+    String,
+    ({Map<String, dynamic> original, Map<String, dynamic> edited})
+  >
+  get _providerProxyOverrides {
+    final raw = _prefs?.getString('mod_provider_proxy_overrides');
+    if (raw == null) return {};
+    try {
+      final decoded = json.decode(raw) as Map<String, dynamic>;
+      return {
+        for (final entry in decoded.entries)
+          if (entry.value is Map &&
+              (entry.value as Map)['original'] is Map &&
+              (entry.value as Map)['edited'] is Map)
+            entry.key: (
+              original: Map<String, dynamic>.from(
+                (entry.value as Map)['original'] as Map,
+              ),
+              edited: Map<String, dynamic>.from(
+                (entry.value as Map)['edited'] as Map,
+              ),
+            ),
+      };
+    } catch (_) {
+      return {};
+    }
+  }
+
+  static ({Map<String, dynamic> original, Map<String, dynamic> edited})?
+  providerProxyOverrideOf(
+    int? profileId,
+    String? providerName,
+    String proxyName,
+  ) {
+    if (profileId == null || providerName == null) return null;
+    return _providerProxyOverrides['$profileId|$providerName|$proxyName'];
+  }
+
+  /// Provider name -> its edited proxies, for the wrapper script.
+  static Map<
+    String,
+    List<
+      ({
+        String name,
+        Map<String, dynamic> original,
+        Map<String, dynamic> edited,
+      })
+    >
+  >
+  providerProxyOverridesOfProfile(int? profileId) {
+    if (profileId == null) return {};
+    final prefix = '$profileId|';
+    final result =
+        <
+          String,
+          List<
+            ({
+              String name,
+              Map<String, dynamic> original,
+              Map<String, dynamic> edited,
+            })
+          >
+        >{};
+    for (final entry in _providerProxyOverrides.entries) {
+      if (!entry.key.startsWith(prefix)) continue;
+      final rest = entry.key.substring(prefix.length);
+      final split = rest.indexOf('|');
+      if (split < 0) continue;
+      result.putIfAbsent(rest.substring(0, split), () => []).add((
+        name: rest.substring(split + 1),
+        original: entry.value.original,
+        edited: entry.value.edited,
+      ));
+    }
+    return result;
+  }
+
+  /// Null [override] restores the pulled proxy as-is.
+  static Future<void> setProviderProxyOverride(
+    int profileId,
+    String providerName,
+    String proxyName,
+    ({Map<String, dynamic> original, Map<String, dynamic> edited})? override,
+  ) async {
+    final map = _providerProxyOverrides;
+    final key = '$profileId|$providerName|$proxyName';
+    if (override == null) {
+      map.remove(key);
+    } else {
+      map[key] = (
+        original: {...override.original, 'name': proxyName},
+        edited: {...override.edited, 'name': proxyName},
+      );
+    }
+    await ensureLoaded();
+    await _prefs?.setString(
+      'mod_provider_proxy_overrides',
+      json.encode({
+        for (final entry in map.entries)
+          entry.key: {
+            'original': entry.value.original,
+            'edited': entry.value.edited,
+          },
+      }),
+    );
+  }
+
+  // The temporary-edit notice, permanently dismissed once the user
+  // picks that in the dialog; a mod_ key so backup carries it.
+  static bool get tempEditNoticeDismissed =>
+      _prefs?.getBool('mod_temp_edit_notice_dismissed') ?? false;
+
+  static Future<void> setTempEditNoticeDismissed() async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_temp_edit_notice_dismissed', true);
+  }
+
+  // Proxy names the profile file itself declares, by profile, read at
+  // apply time like the config dialers. Only these plus provider
+  // proxies can be temporarily edited; extra nodes edit in place.
+  static final Map<int, Set<String>> _configProxyNames = {};
+
+  static bool isConfigProxy(int? profileId, String proxyName) =>
+      profileId != null &&
+      (_configProxyNames[profileId]?.contains(proxyName) ?? false);
+
+  /// Whether the stored set changed, so callers bump the card version.
+  static bool setConfigProxyNames(int profileId, Set<String> names) {
+    final previous = _configProxyNames[profileId];
+    if (previous != null &&
+        previous.length == names.length &&
+        previous.containsAll(names)) {
+      return false;
+    }
+    _configProxyNames[profileId] = names;
+    return true;
+  }
+
   // --- WebDAV auto backup: interval in days (0 = off) + last run millis. ---
   static int get webDavAutoBackupDays =>
       _prefs?.getInt('mod_webdav_auto_days') ?? 0;
