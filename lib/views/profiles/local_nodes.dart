@@ -153,14 +153,17 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
       child: TextField(
         controller: _controller,
         autofocus: true,
-        minLines: 3,
+        minLines: 4,
         maxLines: null,
         keyboardType: TextInputType.url,
         autocorrect: false,
         enableIMEPersonalizedLearning: false,
         decoration: InputDecoration(
-          hintText:
-              '粘贴节点链接或订阅链接\n节点链接一行一个；订阅链接和本地文件都只提取里面的节点',
+          hintText: '粘贴节点链接或订阅链接\n'
+              '节点链接一行一个\n'
+              '订阅链接和本地文件\n'
+              '都只提取里面的节点',
+          hintMaxLines: 4,
           errorText: _error,
           errorMaxLines: 4,
         ),

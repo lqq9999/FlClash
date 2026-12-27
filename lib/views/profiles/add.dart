@@ -181,6 +181,7 @@ class AddProfileMenu extends ConsumerWidget {
           PopupMenuItem(
             glyph: AppGlyphs.proxies,
             label: '只添加节点/订阅',
+            subtitle: '(包括远程和本地配置文件里的)',
             onPressed: () => _toAddLocalNode(context, ref),
           ),
           PopupMenuItem(
