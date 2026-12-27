@@ -534,8 +534,12 @@ class ProfilesAction extends _$ProfilesAction {
   bool isLocalNodesProfile(Profile profile) =>
       ModStore.isLocalNodesProfileId(profile.id);
 
-  String? localNodeSourceUrl(Profile profile) =>
-      ModStore.localNodeSources['${profile.id}'];
+  /// Null for a source imported from a local file, which has no URL
+  /// to refresh from; its entry in the sources map is an empty string.
+  String? localNodeSourceUrl(Profile profile) {
+    final url = ModStore.localNodeSources['${profile.id}'];
+    return url == null || url.isEmpty ? null : url;
+  }
 
   Profile? get _localNodesProfile =>
       ref.read(profilesProvider).getProfile(ModStore.localNodesProfileId);
@@ -733,6 +737,42 @@ class ProfilesAction extends _$ProfilesAction {
     );
     await ModStore.setLocalNodeSource(saved.id, url);
     return (count: nodes.proxies.length, skipped: nodes.skipped, label: label);
+  }
+
+  /// Nodes extracted from a local file's [text]: a Clash config, a link
+  /// list or base64, same extraction as a node subscription. Only the
+  /// nodes are kept, under the file's name; no groups or rules, and no
+  /// source URL, so there is nothing to refresh.
+  Future<({int count, int skipped, String label})> addNodesFromFile(
+    String text,
+    String fileName,
+  ) async {
+    final extracted = extractNodes(text);
+    if (extracted.onlyProviders) {
+      throw const MessageException(
+        '这个文件只有 proxy-providers，暂不支持抽里面的节点',
+      );
+    }
+    if (extracted.links.isEmpty && extracted.proxies.isEmpty) {
+      throw const MessageException('这个文件里读不出节点');
+    }
+    final label = fileName
+        .replaceFirst(RegExp(r'\.(ya?ml|txt|json)$', caseSensitive: false), '')
+        .trim();
+    final name = label.isEmpty ? '本地文件' : label;
+    final nodes = await _nodesOf(extracted, {
+      ...reservedCustomProxyNames,
+      name,
+    });
+    if (nodes.proxies.isEmpty) {
+      throw const MessageException('这个文件里读不出可用节点');
+    }
+    final saved = await _saveLocalNodes(
+      Profile.normal(label: name),
+      nodes.proxies,
+    );
+    await ModStore.setLocalNodeSource(saved.id, '');
+    return (count: nodes.proxies.length, skipped: nodes.skipped, label: name);
   }
 
   /// Re-fetches a node subscription; on failure the old nodes stay.

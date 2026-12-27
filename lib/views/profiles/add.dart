@@ -159,12 +159,12 @@ class AddProfileMenu extends ConsumerWidget {
           ),
           PopupMenuItem(
             glyph: AppGlyphs.importFile,
-            label: appLocalizations.file,
+            label: '本地配置文件',
             onPressed: () => _handleAddProfileFormFile(ref),
           ),
           PopupMenuItem(
             glyph: AppGlyphs.cloudDownload,
-            label: appLocalizations.link,
+            label: '配置文件链接',
             onPressed: () => _toAdd(context, ref),
           ),
           PopupMenuItem(
@@ -180,7 +180,7 @@ class AddProfileMenu extends ConsumerWidget {
             ),
           PopupMenuItem(
             glyph: AppGlyphs.proxies,
-            label: '添加节点/订阅',
+            label: '只添加节点/订阅',
             onPressed: () => _toAddLocalNode(context, ref),
           ),
           PopupMenuItem(

@@ -440,8 +440,9 @@ class ProfileItem extends ConsumerWidget {
       return '${used.traffic.show} / ${info.total.traffic.show}';
     }
     if (profile.id == ModStore.localNodesProfileId) return '本地节点';
-    if (ModStore.localNodeSources.containsKey('${profile.id}')) {
-      return '节点订阅';
+    final nodeSource = ModStore.localNodeSources['${profile.id}'];
+    if (nodeSource != null) {
+      return nodeSource.isEmpty ? '本地文件' : '节点订阅';
     }
     final appLocalizations = context.appLocalizations;
     return switch (profile.type) {

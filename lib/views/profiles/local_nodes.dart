@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/enum/enum.dart';
@@ -100,13 +101,50 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
     }
   }
 
+  Future<void> _pickFile() async {
+    final platformFile = await picker.pickerFile();
+    if (platformFile == null || !mounted) return;
+    setState(() {
+      _adding = true;
+      _error = null;
+    });
+    try {
+      final bytes = await platformFile.readBytes();
+      final text = utf8.decode(
+        decompressUnlabeled(bytes),
+        allowMalformed: true,
+      );
+      final result = await widget.ref
+          .read(profilesActionProvider.notifier)
+          .addNodesFromFile(text, platformFile.name);
+      if (mounted) {
+        Navigator.of(context).pop(
+          '已从文件「${result.label}」提取 ${result.count} 个节点'
+          '${result.skipped > 0 ? '，跳过 ${result.skipped} 个读不出的节点' : ''}',
+        );
+      }
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = '读取文件失败：${compactError(error)}');
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _adding = false);
+      }
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final appLocalizations = context.appLocalizations;
     return AlertDialog(
-      title: '添加节点/订阅',
+      title: '只添加节点/订阅',
       hasFields: true,
       actions: [
+        TextButton(
+          onPressed: _adding ? null : _pickFile,
+          child: const Text('选择本地文件'),
+        ),
         TextButton(
           onPressed: _adding ? null : _submit,
           child: Text(appLocalizations.confirm),
@@ -121,7 +159,8 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
         autocorrect: false,
         enableIMEPersonalizedLearning: false,
         decoration: InputDecoration(
-          hintText: '粘贴节点链接或订阅链接\n节点链接一行一个；订阅链接只提取里面的节点',
+          hintText:
+              '粘贴节点链接或订阅链接\n节点链接一行一个；订阅链接和本地文件都只提取里面的节点',
           errorText: _error,
           errorMaxLines: 4,
         ),
@@ -159,6 +198,7 @@ class LocalNodesView extends ConsumerStatefulWidget {
 
 class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   List<Map<String, dynamic>>? _nodes;
+  var _sortMode = ModStore.localNodeSortMode;
   var _selecting = false;
   final _selected = <String>{};
   final _delays = <String, int>{};
@@ -250,7 +290,7 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
     final oldName = node['name'].toString();
     final isSubscription =
         widget.profileId != null &&
-        ModStore.localNodeSources.containsKey('${widget.profileId}');
+        (ModStore.localNodeSources['${widget.profileId}'] ?? '').isNotEmpty;
     var saved = false;
     await showNestedFormSheet<CustomProxy>(
       context: context,
@@ -392,10 +432,32 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
   @override
   Widget build(BuildContext context) {
     final nodes = _nodes;
+    final shown = nodes == null
+        ? null
+        : sortLocalNodes(nodes, _sortMode, _delays);
     return Scaffold(
       title: widget.title,
       actions: [
-        if (nodes != null && nodes.isNotEmpty)
+        if (nodes != null && nodes.isNotEmpty) ...[
+          PopupAnchor(
+            targetBuilder: (open) => TextButton(
+              onPressed: open,
+              child: const Text('排序'),
+            ),
+            popupBuilder: (_) => PopupMenu(
+              items: [
+                for (final mode in LocalNodeSortMode.values)
+                  PopupMenuItem(
+                    label: mode.label,
+                    checked: mode == _sortMode,
+                    onPressed: () {
+                      setState(() => _sortMode = mode);
+                      unawaited(ModStore.setLocalNodeSortMode(mode));
+                    },
+                  ),
+              ],
+            ),
+          ),
           TextButton(
             onPressed: () => setState(() {
               _selecting = !_selecting;
@@ -403,8 +465,9 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
             }),
             child: Text(_selecting ? '取消' : '多选'),
           ),
+        ],
         IconButton(
-          tooltip: '添加节点/订阅',
+          tooltip: '只添加节点/订阅',
           onPressed: _handleAdd,
           icon: const GlyphIcon(AppGlyphs.addCircle),
         ),
@@ -428,7 +491,7 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                     bottom: 16 + context.bottomInset,
                   ),
               children: [
-                for (final node in nodes)
+                for (final node in shown!)
                   DecorationListItem(
                     title: Text(
                       node['name'].toString(),
@@ -735,7 +798,7 @@ class _IncludeLocalNodesViewState
           : total == 0
           ? const NullStatus(
               label: '还没有单独添加的节点',
-              description: '先在添加配置里用「添加节点/订阅」加节点或机场订阅，再回来勾选',
+              description: '先在添加配置里用「只添加节点/订阅」加节点或机场订阅，再回来勾选',
               illustration: NullStatusIllustration.profile,
             )
           : Column(

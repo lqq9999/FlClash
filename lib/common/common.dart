@@ -29,6 +29,7 @@ export 'l10n_labels.dart';
 export 'layout.dart';
 export 'link.dart';
 export 'link_receiver.dart';
+export 'local_node_sort.dart';
 export 'linux_elevation.dart';
 export 'log_payload.dart';
 export 'lock.dart';

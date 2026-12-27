@@ -4,6 +4,7 @@ import 'dart:convert';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'exit_geo.dart';
+import 'local_node_sort.dart';
 import 'proxy_flag.dart';
 import 'speed_test.dart';
 
@@ -669,6 +670,21 @@ class ModStore {
   static Future<void> setClipboardAutofillConsent(bool value) async {
     await ensureLoaded();
     await _prefs?.setBool('mod_clipboard_autofill', value);
+  }
+
+  /// Extra-node manage page row order, shared by the local-node and
+  /// node-subscription pages; display only.
+  static LocalNodeSortMode get localNodeSortMode {
+    final stored = _prefs?.getString('mod_local_node_sort');
+    return LocalNodeSortMode.values.firstWhere(
+      (mode) => mode.name == stored,
+      orElse: () => LocalNodeSortMode.none,
+    );
+  }
+
+  static Future<void> setLocalNodeSortMode(LocalNodeSortMode mode) async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_local_node_sort', mode.name);
   }
 
   /// Temporary per-proxy listeners for a running speed test, read by the

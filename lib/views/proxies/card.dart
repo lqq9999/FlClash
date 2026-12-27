@@ -478,9 +478,8 @@ class ProxyCard extends ConsumerWidget {
     final target =
         candidates[extraNodeCandidateIndex(proxy.name, candidates.length)];
     final oldName = target.node['name'].toString();
-    final isSubscription = ModStore.localNodeSources.containsKey(
-      '${target.sourceId}',
-    );
+    final isSubscription =
+        (ModStore.localNodeSources['${target.sourceId}'] ?? '').isNotEmpty;
     if (!context.mounted) return;
     await showNestedFormSheet<CustomProxy>(
       context: context,
@@ -535,27 +534,11 @@ class ProxyCard extends ConsumerWidget {
   List<PopupMenuItem> _menuItems(
     BuildContext context,
     WidgetRef ref, {
-    required bool inUse,
-    required bool pinned,
     required bool addable,
     required bool isCustomProfile,
   }) {
     final appLocalizations = context.appLocalizations;
     return [
-      if (groupType == GroupType.Selector)
-        PopupMenuItem(
-          glyph: AppGlyphs.checkCircle,
-          label: appLocalizations.select,
-          checked: inUse,
-          onPressed: () => _handleSelect(ref),
-        )
-      else if (groupType.isComputedSelected)
-        PopupMenuItem(
-          glyph: AppGlyphs.pin,
-          label: appLocalizations.preferred,
-          checked: pinned,
-          onPressed: () => _handleSelect(ref),
-        ),
       if (addable)
         PopupMenuItem(
           glyph: AppGlyphs.listAdd,
@@ -706,8 +689,6 @@ class ProxyCard extends ConsumerWidget {
           menuItems: _menuItems(
             context,
             ref,
-            inUse: inUse,
-            pinned: pinned,
             addable: _isAddableToLocal(proxy, isCustomProfile: isCustomProfile),
             isCustomProfile: isCustomProfile,
           ),
