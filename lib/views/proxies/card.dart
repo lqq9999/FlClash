@@ -329,6 +329,12 @@ class ProxyCard extends ConsumerWidget {
           onPressed: () =>
               showModifyFlag(context, ref, proxy: proxy, groupName: groupName),
         ),
+      if (_speedEligible)
+        PopupMenuItem(
+          glyph: AppGlyphs.copy,
+          label: '复制分享链接',
+          onPressed: () => copyProxyShareLink(ref, proxy),
+        ),
     ];
   }
 

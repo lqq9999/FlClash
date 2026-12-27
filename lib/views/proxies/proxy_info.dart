@@ -241,6 +241,41 @@ Future<void> showProxyInfo(
   );
 }
 
+/// Generates the node's share link through the kernel and copies it,
+/// from the long-press menu.
+Future<void> copyProxyShareLink(WidgetRef ref, Proxy proxy) async {
+  Map<String, dynamic>? def;
+  try {
+    def = await ref.read(coreHandlerProvider).api.proxyDefinition(proxy.name);
+  } catch (_) {}
+  if (def == null) {
+    dialogs.showBanner('内核没返回这个节点的参数，生成不了分享链接', level: BannerLevel.warning);
+    return;
+  }
+  final List<String> links;
+  try {
+    links = await ref.read(coreHandlerProvider).encodeShareLinks([
+      {...def, 'name': proxy.name},
+    ]);
+  } catch (error) {
+    dialogs.showBanner(
+      '${proxy.type} 协议生成分享链接失败：${compactError(error)}',
+      level: BannerLevel.warning,
+    );
+    return;
+  }
+  final link = links.isEmpty ? '' : links.first.trim();
+  if (!link.contains('://')) {
+    dialogs.showBanner(
+      '${proxy.type} 协议不支持生成分享链接',
+      level: BannerLevel.warning,
+    );
+    return;
+  }
+  await Clipboard.setData(ClipboardData(text: link));
+  dialogs.showBanner('分享链接已复制');
+}
+
 class _ProxyInfoSheet extends ConsumerStatefulWidget {
   final Proxy proxy;
   final String groupName;
@@ -297,44 +332,6 @@ class _ProxyInfoSheetState extends ConsumerState<_ProxyInfoSheet> {
     final definition = _definition;
     if (definition != null) walk('', definition);
     return rows;
-  }
-
-  Future<void> _copyShareLink() async {
-    var definition = _definition;
-    if (definition == null) {
-      try {
-        definition = await ref
-            .read(coreHandlerProvider)
-            .api
-            .proxyDefinition(widget.proxy.name);
-      } catch (_) {}
-    }
-    if (definition == null) {
-      dialogs.showBanner('内核没返回这个节点的参数，生成不了分享链接', level: BannerLevel.warning);
-      return;
-    }
-    final List<String> links;
-    try {
-      links = await ref.read(coreHandlerProvider).encodeShareLinks([
-        {...definition, 'name': widget.proxy.name},
-      ]);
-    } catch (error) {
-      dialogs.showBanner(
-        '${widget.proxy.type} 协议生成分享链接失败：${compactError(error)}',
-        level: BannerLevel.warning,
-      );
-      return;
-    }
-    final link = links.isEmpty ? '' : links.first.trim();
-    if (!link.contains('://')) {
-      dialogs.showBanner(
-        '${widget.proxy.type} 协议不支持生成分享链接',
-        level: BannerLevel.warning,
-      );
-      return;
-    }
-    await Clipboard.setData(ClipboardData(text: link));
-    dialogs.showBanner('分享链接已复制');
   }
 
   Widget _row(
@@ -415,12 +412,6 @@ class _ProxyInfoSheetState extends ConsumerState<_ProxyInfoSheet> {
         children: [
           _row('显示名', ModStore.displayNameOf(profileId, proxy.name)),
           _row('原名', proxy.name),
-          _row(
-            '分享链接',
-            '点一下生成并复制',
-            onPressed: _copyShareLink,
-            trailing: const GlyphIcon(AppGlyphs.copy),
-          ),
           _row('类型', proxy.type),
           _row('所属组', widget.groupName),
           _row(

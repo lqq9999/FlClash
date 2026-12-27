@@ -4,6 +4,7 @@ import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 
 /// Names a protocol gives its own settings, the same in every language.
@@ -112,8 +113,8 @@ extension CustomProxyFieldPresentation on ProxyField {
   String? _connectionLabel(AppLocalizations l) => switch (this) {
     ProxyField.xhttpMaxPostBytes => l.maxBytesPerPost,
     ProxyField.xhttpMinPostsInterval => l.minPostInterval,
-    ProxyField.upSpeed => '${l.uploadBandwidth} (Mbps)',
-    ProxyField.downSpeed => '${l.downloadBandwidth} (Mbps)',
+    ProxyField.upSpeed => l.uploadBandwidth,
+    ProxyField.downSpeed => l.downloadBandwidth,
     ProxyField.grpcUserAgent => 'gRPC: ${l.userAgent}',
     ProxyField.grpcPingInterval => 'gRPC: ${l.pingInterval}',
     ProxyField.grpcMaxConnections => 'gRPC: ${l.maxConnections}',
@@ -348,6 +349,7 @@ extension CustomProxyFieldPresentation on ProxyField {
   };
 
   int get maxLength => switch (this) {
+    _ when isBandwidth => TextInputLimits.number,
     ProxyField.username => TextInputLimits.userName,
     ProxyField.interfaceName || ProxyField.alpn => TextInputLimits.name,
     ProxyField.encryption ||
@@ -374,8 +376,17 @@ extension CustomProxyFieldPresentation on ProxyField {
     },
   };
 
+  bool get isBandwidth => switch (this) {
+    ProxyField.up ||
+    ProxyField.down ||
+    ProxyField.upSpeed ||
+    ProxyField.downSpeed ||
+    ProxyField.smuxBrutalUp ||
+    ProxyField.smuxBrutalDown => true,
+    _ => false,
+  };
+
   String? get hintText => switch (this) {
-    ProxyField.up || ProxyField.down => '100 Mbps',
     ProxyField.ports => '443,8000-9000',
     ProxyField.httpMethod => 'GET',
     _ => null,
@@ -398,6 +409,45 @@ enum ProxyOptionSection {
   };
 }
 
+
+/// The number a bandwidth field shows, in Mbps: a stored unit is converted
+/// and dropped, since the row prints Mbps beside the number itself.
+String bandwidthMbpsText(Object? value) {
+  if (value == null) return '';
+  final match = RegExp(
+    r'^\s*(\d+(?:\.\d+)?)\s*([kmg]?bps)?\s*$',
+    caseSensitive: false,
+  ).firstMatch(value.toString());
+  if (match == null) return '';
+  final number = double.parse(match.group(1)!);
+  final mbps = switch (match.group(2)?.toLowerCase()) {
+    'bps' => number / 1000000,
+    'kbps' => number / 1000,
+    'gbps' => number * 1000,
+    _ => number,
+  };
+  return mbps == mbps.truncateToDouble()
+      ? mbps.toInt().toString()
+      : mbps.toString();
+}
+
+class _DecimalInputFormatter extends TextInputFormatter {
+  final int maxLength;
+
+  const _DecimalInputFormatter(this.maxLength);
+
+  @override
+  TextEditingValue formatEditUpdate(
+    TextEditingValue oldValue,
+    TextEditingValue newValue,
+  ) {
+    final valid =
+        newValue.text.length <= maxLength &&
+        RegExp(r'^\d*\.?\d*$').hasMatch(newValue.text);
+    return valid ? newValue : oldValue;
+  }
+}
+
 class ProxyTextFieldRow extends StatelessWidget {
   final String title;
   final String fieldKey;
@@ -406,6 +456,8 @@ class ProxyTextFieldRow extends StatelessWidget {
   final int maxLength;
   final String? hintText;
   final bool digitsOnly;
+  final bool decimal;
+  final String? suffixText;
   final bool policyName;
   final bool invalid;
   final Widget? leading;
@@ -421,6 +473,8 @@ class ProxyTextFieldRow extends StatelessWidget {
     required this.onChanged,
     this.hintText,
     this.digitsOnly = false,
+    this.decimal = false,
+    this.suffixText,
     this.policyName = false,
     this.invalid = false,
     this.leading,
@@ -432,21 +486,41 @@ class ProxyTextFieldRow extends StatelessWidget {
       title: title,
       invalid: invalid,
       leading: leading,
-      trailing: FormRowTextField(
-        key: ValueKey('$fieldKey-$revision'),
-        initialValue: value,
-        autocorrect: policyName,
-        enableIMEPersonalizedLearning: policyName,
-        keyboardType: digitsOnly ? TextInputType.number : TextInputType.text,
-        inputFormatters: digitsOnly
-            ? TextInputLimits.digitsOnly(maxLength)
-            : policyName
-            ? TextInputLimits.policyName(maxLength)
-            : TextInputLimits.limit(maxLength),
-        onChanged: (value) {
-          onChanged(digitsOnly ? int.tryParse(value) : value);
-        },
-        hintText: hintText ?? context.appLocalizations.optional,
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Flexible(
+            child: FormRowTextField(
+              key: ValueKey('$fieldKey-$revision'),
+              initialValue: value,
+              autocorrect: policyName,
+              enableIMEPersonalizedLearning: policyName,
+              keyboardType: decimal
+                  ? const TextInputType.numberWithOptions(decimal: true)
+                  : digitsOnly
+                  ? TextInputType.number
+                  : TextInputType.text,
+              inputFormatters: decimal
+                  ? [_DecimalInputFormatter(maxLength)]
+                  : digitsOnly
+                  ? TextInputLimits.digitsOnly(maxLength)
+                  : policyName
+                  ? TextInputLimits.policyName(maxLength)
+                  : TextInputLimits.limit(maxLength),
+              onChanged: (value) {
+                onChanged(digitsOnly ? int.tryParse(value) : value);
+              },
+              hintText: hintText ?? context.appLocalizations.optional,
+            ),
+          ),
+          if (suffixText != null)
+            Text(
+              ' $suffixText',
+              style: context.listTitleStyle.copyWith(
+                color: context.colorScheme.onSurfaceVariant,
+              ),
+            ),
+        ],
       ),
     );
   }
