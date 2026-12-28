@@ -87,13 +87,20 @@ void main() {
     test('manual pick wins, empty means no flag, auto is last', () {
       expect(proxyDisplayName('日本1', manualCode: 'US'), '🇺🇸 日本1');
       expect(proxyDisplayName('日本1', manualCode: ''), '日本1');
-      expect(proxyDisplayName('Node-01', autoCode: 'RO'), '🇷🇴 Node-01');
+      // Exit-IP flags carry the dot; manual and name flags do not.
+      expect(proxyDisplayName('Node-01', autoCode: 'RO'), '🇷🇴• Node-01');
       expect(
         proxyDisplayName('Node-01', manualCode: 'JP', autoCode: 'RO'),
         '🇯🇵 Node-01',
       );
-      // Restoring automatic recognition is manualCode back to null.
+      expect(
+        proxyDisplayName('日本1', autoCode: 'RO'),
+        '🇯🇵 日本1',
+      );
+      // Restoring automatic recognition is manualCode back to null,
+      // so an exit-IP answer shows its dot again.
       expect(proxyDisplayName('日本1'), '🇯🇵 日本1');
+      expect(proxyDisplayName('Node-01', autoCode: 'CL'), '🇨🇱• Node-01');
     });
 
     test('auto off hides automatic flags but keeps manual picks', () {

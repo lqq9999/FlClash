@@ -228,7 +228,7 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       PopupMenuItem(
         glyph: AppGlyphs.locate,
         label: '自动加国旗（本订阅）',
-        subtitle: '只对当前订阅生效，手动改的旗照常显示',
+        subtitle: '只对当前订阅生效，手动改的旗照常显示；带小圆点的旗是查落地加的',
         checked: ModStore.autoFlagEnabled(ref.watch(currentProfileIdProvider)),
         onPressed: () async {
           final profileId = ref.read(currentProfileIdProvider);
