@@ -1061,7 +1061,12 @@ class ModStore {
     if (prefs == null) return {};
     return {
       for (final key in prefs.getKeys())
-        if (key.startsWith('mod_')) key: prefs.get(key),
+        // Auto-backup state belongs to this device; it never rides
+        // along in a backup, and importEntries ignores it in old ones.
+        if (key.startsWith('mod_') &&
+            key != 'mod_webdav_auto_days' &&
+            key != 'mod_webdav_last_backup_at')
+          key: prefs.get(key),
     };
   }
 
@@ -1071,6 +1076,11 @@ class ModStore {
     if (prefs == null) return;
     for (final entry in entries.entries) {
       if (!entry.key.startsWith('mod_')) continue;
+      // Auto-backup state belongs to this device; a restore keeps it.
+      if (entry.key == 'mod_webdav_auto_days' ||
+          entry.key == 'mod_webdav_last_backup_at') {
+        continue;
+      }
       final value = entry.value;
       if (value is int) {
         await prefs.setInt(entry.key, value);

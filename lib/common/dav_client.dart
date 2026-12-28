@@ -12,6 +12,21 @@ import 'webdav.dart';
 
 typedef DAVClientFactory = DAVClient Function(DAVProps props);
 
+/// Device name as a file-name tag: path separators and other characters a
+/// file name cannot hold become '-', runs of blanks collapse, and the tag
+/// is capped so a long device name cannot push the date out of sight.
+String backupDeviceTag(String? deviceName) {
+  final cleaned = (deviceName ?? '')
+      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '-')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim()
+      .replaceAll(RegExp(r'^[.\- ]+|[.\- ]+$'), '');
+  final runes = cleaned.runes;
+  return runes.length <= 40
+      ? cleaned
+      : String.fromCharCodes(runes.take(40)).trimRight();
+}
+
 class DAVClient {
   DAVClient(DAVProps dav)
     : _transport = DAVTransport(
@@ -60,28 +75,38 @@ class DAVClient {
         : (stem: base.substring(0, dot), ext: base.substring(dot));
   }
 
-  String datedName(DateTime time) {
+  /// The device tag goes after the timestamp so sorting names still sorts
+  /// by time across devices, and older names without a tag keep matching.
+  String datedName(DateTime time, {String? deviceName}) {
     String two(int value) => value.toString().padLeft(2, '0');
     final parts = _nameParts;
+    final tag = backupDeviceTag(deviceName);
     return '${parts.stem}-${time.year}${two(time.month)}${two(time.day)}'
         '-${two(time.hour)}${two(time.minute)}${two(time.second)}'
+        '${tag.isEmpty ? '' : '-$tag'}'
         '${parts.ext}';
   }
 
   bool _isDatedName(String name) {
     final parts = _nameParts;
     return RegExp(
-      '^${RegExp.escape(parts.stem)}-\\d{8}-\\d{6}'
+      '^${RegExp.escape(parts.stem)}-\\d{8}-\\d{6}(-.+)?'
       '${RegExp.escape(parts.ext)}\$',
     ).hasMatch(name);
   }
 
   /// Latest fixed name plus a dated copy, keeping the newest 7 dated
   /// copies. Cleanup failures only log; the backup itself already landed.
-  Future<void> uploadWithRotation(String localPath) async {
+  Future<void> uploadWithRotation(
+    String localPath, {
+    String? deviceName,
+  }) async {
     final bytes = await io.File(localPath).readAsBytes();
     await _transport.mkcol(root);
-    await _transport.put('$root/${datedName(DateTime.now())}', bytes);
+    await _transport.put(
+      '$root/${datedName(DateTime.now(), deviceName: deviceName)}',
+      bytes,
+    );
     await _transport.put(backupFile, bytes);
     try {
       final dated = (await _transport.propfind(root))

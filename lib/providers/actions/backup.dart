@@ -36,7 +36,10 @@ class BackupAction extends _$BackupAction {
     _autoBackupRunning = true;
     try {
       final ok = await backup((archivePath) async {
-        await DAVClient(dav).uploadWithRotation(archivePath);
+        await DAVClient(dav).uploadWithRotation(
+          archivePath,
+          deviceName: await readDeviceName(),
+        );
         return true;
       });
       if (ok) await ModStore.setWebDavLastBackupAt(now);

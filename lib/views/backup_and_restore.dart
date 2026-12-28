@@ -6,6 +6,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/plugins/app.dart' show readDeviceName;
 import 'package:fl_clash/providers/action.dart';
 import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
@@ -102,7 +103,10 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
     final client = _davConnection.client;
     if (client == null) return;
     await _backup((archivePath) async {
-      await client.uploadWithRotation(archivePath);
+      await client.uploadWithRotation(
+        archivePath,
+        deviceName: await readDeviceName(),
+      );
       await ModStore.setWebDavLastBackupAt(
         DateTime.now().millisecondsSinceEpoch,
       );
@@ -153,7 +157,9 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
   Future<void> _backupOnLocal() {
     return _backup((archivePath) async {
       final savedPath = await picker.saveFileWithPath(
-        getBackupFileName(),
+        getBackupFileName(
+          deviceTag: backupDeviceTag(await readDeviceName()),
+        ),
         archivePath,
       );
       return savedPath != null;

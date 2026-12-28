@@ -107,6 +107,13 @@ class _TestServer {
       case 'PUT':
         files[path] = body;
         response.statusCode = HttpStatus.created;
+      case 'PROPFIND':
+        response.statusCode = 207;
+        response.write(
+          '<?xml version="1.0"?><multistatus xmlns="DAV:">'
+          '${files.keys.map((key) => '<response><href>$key</href></response>').join()}'
+          '</multistatus>',
+        );
       case 'GET':
         final stored = files[path];
         if (stored == null) {
@@ -357,6 +364,44 @@ void main() {
       await DAVClient(DAVProps(uri: server.uri, user: '', password: '')).ping();
 
       expect(server.requests.single.authorization, isNull);
+    });
+
+    test('dated backup name carries the device after the timestamp', () {
+      final client = buildClient();
+      final time = DateTime(2026, 12, 28, 12, 45, 6);
+      expect(
+        client.datedName(time, deviceName: 'OPPO Find N2'),
+        'backup-20261228-124506-OPPO Find N2.zip',
+      );
+      expect(client.datedName(time), 'backup-20261228-124506.zip');
+      expect(client.datedName(time, deviceName: '  '), client.datedName(time));
+    });
+
+    test('device tag strips characters a file name cannot hold', () {
+      expect(backupDeviceTag('客厅/电视: Sony*X9500G?'), '客厅-电视- Sony-X9500G');
+      expect(backupDeviceTag('  my   pc  '), 'my pc');
+      expect(backupDeviceTag(null), '');
+      expect(backupDeviceTag('///'), '');
+      expect(backupDeviceTag('a' * 50).length, 40);
+    });
+
+    test('history lists old and device-tagged names newest first', () async {
+      final root = '/${Uri.encodeComponent(appName)}';
+      for (final name in [
+        'backup.zip',
+        'backup-20261227-090000.zip',
+        'backup-20261228-124506-OPPO%20Find%20N2.zip',
+        'backup-20261228-080000-%E5%AE%A2%E5%8E%85%E7%94%B5%E8%A7%86.zip',
+        'unrelated-20261228-124506.zip',
+        'backup-20261228.zip',
+      ]) {
+        server.files['$root/$name'] = const [1];
+      }
+      expect(await buildClient().listDatedBackups(), [
+        'backup-20261228-124506-OPPO Find N2.zip',
+        'backup-20261228-080000-客厅电视.zip',
+        'backup-20261227-090000.zip',
+      ]);
     });
   });
 }

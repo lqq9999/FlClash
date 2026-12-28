@@ -352,4 +352,12 @@ final bootGuard = BootGuard(readExitInfo: () async => app?.getLastExitInfo());
 Future<List<String>> readDeviceNames() async =>
     await app?.getDeviceNames() ?? hostDeviceNames(Platform.localHostname);
 
+/// The first usable device name, for labelling things like backup files.
+Future<String?> readDeviceName() async {
+  for (final name in await readDeviceNames()) {
+    if (name.trim().isNotEmpty) return name;
+  }
+  return null;
+}
+
 List<String> hostDeviceNames(String hostName) => [hostName.split('.').first];
