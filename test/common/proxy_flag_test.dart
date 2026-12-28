@@ -15,6 +15,53 @@ void main() {
       expect(detectRegionCode('法兰克福'), 'DE');
     });
 
+    test('all countries present, chile included', () {
+      expect(proxyRegions.length, 249);
+      expect(detectRegionCode('智利 01'), 'CL');
+      expect(detectRegionCode('Chile-Santiago'), 'CL');
+      expect(detectRegionCode('[CL] node'), 'CL');
+      expect(proxyRegionOf('CL')?.continent, '美洲');
+      expect(proxyRegionContinents, ['亚洲', '美洲', '欧洲', '大洋洲', '非洲']);
+      expect(commonProxyRegionCodes.length, 30);
+    });
+
+    test('lookalike names resolve to the longer name', () {
+      expect(detectRegionCode('赤道几内亚1'), 'GQ');
+      expect(detectRegionCode('几内亚比绍1'), 'GW');
+      expect(detectRegionCode('几内亚1'), 'GN');
+      expect(detectRegionCode('尼日利亚1'), 'NG');
+      expect(detectRegionCode('尼日尔1'), 'NE');
+      expect(detectRegionCode('南苏丹1'), 'SS');
+      expect(detectRegionCode('苏丹1'), 'SD');
+      expect(detectRegionCode('刚果民主共和国1'), 'CD');
+      expect(detectRegionCode('刚果共和国1'), 'CG');
+      expect(detectRegionCode('朝鲜1'), 'KP');
+      expect(detectRegionCode('韩国1'), 'KR');
+      expect(detectRegionCode('北爱尔兰1'), 'GB');
+      expect(detectRegionCode('爱尔兰1'), 'IE');
+      expect(detectRegionCode('印度尼西亚1'), 'ID');
+      expect(detectRegionCode('印度1'), 'IN');
+      expect(detectRegionCode('Equatorial Guinea'), 'GQ');
+      expect(detectRegionCode('South Sudan'), 'SS');
+      expect(detectRegionCode('North Korea'), 'KP');
+      expect(detectRegionCode('Dominican Republic'), 'DO');
+      expect(detectRegionCode('Dominica'), 'DM');
+    });
+
+    test('original thirty still detect by label', () {
+      for (final code in commonProxyRegionCodes) {
+        final region = proxyRegionOf(code)!;
+        expect(detectRegionCode('${region.label}1'), code, reason: code);
+      }
+    });
+
+    test('lowercase english-word codes do not match', () {
+      expect(detectRegionCode('best in class'), isNull);
+      expect(detectRegionCode('node it 01'), isNull);
+      expect(detectRegionCode('[IN] node'), 'IN');
+      expect(detectRegionCode('hk-01'), 'HK');
+    });
+
     test('codes do not bite into unrelated words', () {
       expect(detectRegionCode('Australia-1'), 'AU');
       expect(detectRegionCode('TrustNode'), isNull);

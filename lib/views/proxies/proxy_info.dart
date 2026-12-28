@@ -173,15 +173,20 @@ Future<void> showModifyFlag(
       title: '修改国旗',
       sections: [
         const SelectionSection(items: ['', _autoPick]),
-        SelectionSection(
-          label: '地区',
-          items: [for (final region in proxyRegions) region.code],
-        ),
+        const SelectionSection(label: '常用', items: commonProxyRegionCodes),
+        for (final continent in proxyRegionContinents)
+          SelectionSection(
+            label: continent,
+            items: [
+              for (final region in proxyRegions)
+                if (region.continent == continent) region.code,
+            ],
+          ),
       ],
       labelBuilder: (item) => switch (item) {
         '' => '不要旗',
         _autoPick => '恢复自动识别',
-        _ => '${flagEmoji(item)} ${proxyRegionOf(item)?.label ?? item}',
+        _ => '${flagEmoji(item)} ${proxyRegionOf(item)?.label ?? item} $item',
       },
       selectedOf: (ref) {
         ref.watch(proxyFlagsVersionProvider);
