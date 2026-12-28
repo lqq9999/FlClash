@@ -645,18 +645,34 @@ class ProfilesAction extends _$ProfilesAction {
         _localNodesProfile!.label,
       for (final proxy in existing) proxy['name'].toString(),
     };
-    final decoded = await _decodeNodes(links, taken);
-    if (decoded.proxies.isEmpty) {
+    final surgeProxies = <Map<String, dynamic>>[];
+    final shareLinks = <String>[];
+    for (final link in links) {
+      final surge = parseSurgeAnytlsLine(link);
+      if (surge != null) {
+        surgeProxies.add({
+          ...surge,
+          'name': freeProxyName(surge['name'].toString(), taken),
+        });
+      } else {
+        shareLinks.add(link);
+      }
+    }
+    final decoded = shareLinks.isEmpty
+        ? (proxies: <Map<String, dynamic>>[], skipped: 0)
+        : await _decodeNodes(shareLinks, taken);
+    final added = [...surgeProxies, ...decoded.proxies];
+    if (added.isEmpty) {
       throw const MessageException('这些链接读不出节点，检查一下是不是完整的节点链接');
     }
     final profile =
         _localNodesProfile ?? Profile.normal(label: localNodesLabel);
     await _saveLocalNodes(profile, [
       ...existing,
-      ...decoded.proxies,
+      ...added,
     ], markLocal: true);
     return (
-      names: [for (final proxy in decoded.proxies) proxy['name'].toString()],
+      names: [for (final proxy in added) proxy['name'].toString()],
       skipped: decoded.skipped,
     );
   }

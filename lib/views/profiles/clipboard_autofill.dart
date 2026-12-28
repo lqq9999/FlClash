@@ -50,7 +50,11 @@ String? pickClipboardNodes(String text) {
   ];
   if (lines.isEmpty) return null;
   if (lines.length == 1 && lines.single.isUrl) return lines.single;
-  if (lines.every((line) => line.isShareLink)) return lines.join('\n');
+  if (lines.every(
+    (line) => line.isShareLink || parseSurgeAnytlsLine(line) != null,
+  )) {
+    return lines.join('\n');
+  }
   final links = extractNodes(text).links;
   return links.isEmpty ? null : links.join('\n');
 }

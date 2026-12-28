@@ -803,9 +803,10 @@ const _englishWordCodes = {
 /// Display name with its flag. The real name never changes: a manual
 /// pick wins ([manualCode] '' means no flag at all), then the name's
 /// own flag, then name detection, then the exit-IP result in
-/// [autoCode]. A flag that only the exit-IP lookup supplied carries
-/// a small dot after it, so it reads as app-added; name-detected
-/// and manual flags have no dot. Info entries never get a flag.
+/// [autoCode]. Marks show the source: exit-IP star (confirmed by
+/// lookup), name-detected question mark (guessed from the name), manual
+/// pointing hand; a name-embedded flag carries no mark. Info
+/// entries never get a flag.
 String proxyDisplayName(
   String name, {
   String? manualCode,
@@ -814,14 +815,14 @@ String proxyDisplayName(
 }) {
   if (manualCode != null) {
     final flag = flagEmoji(manualCode);
-    return flag.isEmpty ? name : '$flag $name';
+    return flag.isEmpty ? name : '$flag👆 $name';
   }
   if (!autoEnabled) return name;
   if (hasFlagEmoji(name) || isInfoProxyName(name)) return name;
   final detected = detectRegionCode(name);
   final flag = flagEmoji(detected ?? autoCode);
   if (flag.isEmpty) return name;
-  return detected == null ? '$flag• $name' : '$flag $name';
+  return detected == null ? '$flag★ $name' : '$flag? $name';
 }
 
 /// Whether the exit-IP fallback still owes this name an answer.

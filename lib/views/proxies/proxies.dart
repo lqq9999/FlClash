@@ -228,15 +228,26 @@ class _ProxiesViewState extends ConsumerState<ProxiesView> {
       PopupMenuItem(
         glyph: AppGlyphs.locate,
         label: '自动加国旗（本订阅）',
-        subtitle: '只对当前订阅生效，手动改的旗照常显示；带小圆点的旗是查落地加的',
         checked: ModStore.autoFlagEnabled(ref.watch(currentProfileIdProvider)),
         onPressed: () async {
           final profileId = ref.read(currentProfileIdProvider);
           if (profileId == null) return;
-          await ModStore.setAutoFlagEnabled(
-            profileId,
-            !ModStore.autoFlagEnabled(profileId),
-          );
+          final enabled = ModStore.autoFlagEnabled(profileId);
+          if (!enabled) {
+            final confirmed = await dialogs.showMessage(
+              context: context,
+              title: '自动加国旗说明',
+              confirmText: '知道了',
+              message: const TextSpan(
+                text:
+                    '带五角星★的旗是查落地确认的；带问号?的旗是按名字'
+                    '认出的；带手指👆的旗是你手动改的；名字自带的旗'
+                    '不带标记。名字里认不出地区的节点，会查落地补上国旗。',
+              ),
+            );
+            if (confirmed != true || !mounted) return;
+          }
+          await ModStore.setAutoFlagEnabled(profileId, !enabled);
           ref.read(proxyFlagsVersionProvider.notifier).bump();
         },
       ),

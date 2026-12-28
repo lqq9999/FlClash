@@ -72,7 +72,7 @@ void main() {
 
   group('proxyDisplayName', () {
     test('adds a flag only when the name has none', () {
-      expect(proxyDisplayName('日本1'), '🇯🇵 日本1');
+      expect(proxyDisplayName('日本1'), '🇯🇵? 日本1');
       expect(proxyDisplayName('🇯🇵 日本1'), '🇯🇵 日本1');
       expect(proxyDisplayName('节点 🇺🇸 2'), '节点 🇺🇸 2');
       expect(proxyDisplayName('Node-01'), 'Node-01');
@@ -85,22 +85,22 @@ void main() {
     });
 
     test('manual pick wins, empty means no flag, auto is last', () {
-      expect(proxyDisplayName('日本1', manualCode: 'US'), '🇺🇸 日本1');
+      expect(proxyDisplayName('日本1', manualCode: 'US'), '🇺🇸👆 日本1');
       expect(proxyDisplayName('日本1', manualCode: ''), '日本1');
-      // Exit-IP flags carry the dot; manual and name flags do not.
-      expect(proxyDisplayName('Node-01', autoCode: 'RO'), '🇷🇴• Node-01');
+      // Exit-IP star, name-detected question mark, manual hand, embedded none.
+      expect(proxyDisplayName('Node-01', autoCode: 'RO'), '🇷🇴★ Node-01');
       expect(
         proxyDisplayName('Node-01', manualCode: 'JP', autoCode: 'RO'),
-        '🇯🇵 Node-01',
+        '🇯🇵👆 Node-01',
       );
       expect(
         proxyDisplayName('日本1', autoCode: 'RO'),
-        '🇯🇵 日本1',
+        '🇯🇵? 日本1',
       );
       // Restoring automatic recognition is manualCode back to null,
-      // so an exit-IP answer shows its dot again.
-      expect(proxyDisplayName('日本1'), '🇯🇵 日本1');
-      expect(proxyDisplayName('Node-01', autoCode: 'CL'), '🇨🇱• Node-01');
+      // so an exit-IP answer shows its star again.
+      expect(proxyDisplayName('日本1'), '🇯🇵? 日本1');
+      expect(proxyDisplayName('Node-01', autoCode: 'CL'), '🇨🇱★ Node-01');
     });
 
     test('auto off hides automatic flags but keeps manual picks', () {
@@ -111,7 +111,7 @@ void main() {
       );
       expect(
         proxyDisplayName('日本1', manualCode: 'US', autoEnabled: false),
-        '🇺🇸 日本1',
+        '🇺🇸👆 日本1',
       );
       expect(
         proxyDisplayName('日本1', manualCode: '', autoEnabled: false),

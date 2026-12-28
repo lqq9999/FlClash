@@ -61,7 +61,10 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
         links.length == 1 &&
         (links.single.startsWith('http://') ||
             links.single.startsWith('https://'));
-    if (!isSubscription && links.any((link) => !link.isShareLink)) {
+    if (!isSubscription &&
+        links.any(
+          (link) => !link.isShareLink && parseSurgeAnytlsLine(link) == null,
+        )) {
       setState(
         () => _error =
             '只认节点链接（ss://、vmess://、vless://、trojan://、'
