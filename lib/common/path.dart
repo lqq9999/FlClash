@@ -217,7 +217,7 @@ final appPath = AppPath();
 
 String getBackupFileName({String deviceTag = ''}) {
   final tag = deviceTag.isEmpty ? '' : '_$deviceTag';
-  return '${appName}_backup_${DateTime.now().show}$tag.zip';
+  return '${appName}_${DateTime.now().show}$tag.zip';
 }
 
 String get logFileName {

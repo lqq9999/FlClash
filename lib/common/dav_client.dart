@@ -79,20 +79,28 @@ class DAVClient {
   /// by time across devices, and older names without a tag keep matching.
   String datedName(DateTime time, {String? deviceName}) {
     String two(int value) => value.toString().padLeft(2, '0');
-    final parts = _nameParts;
     final tag = backupDeviceTag(deviceName);
-    return '${parts.stem}-${time.year}${two(time.month)}${two(time.day)}'
+    return '${time.year}${two(time.month)}${two(time.day)}'
         '-${two(time.hour)}${two(time.minute)}${two(time.second)}'
         '${tag.isEmpty ? '' : '-$tag'}'
-        '${parts.ext}';
+        '${_nameParts.ext}';
   }
 
   bool _isDatedName(String name) {
     final parts = _nameParts;
     return RegExp(
-      '^${RegExp.escape(parts.stem)}-\\d{8}-\\d{6}(-.+)?'
+      '^(${RegExp.escape(parts.stem)}-)?\\d{8}-\\d{6}(-.+)?'
       '${RegExp.escape(parts.ext)}\$',
     ).hasMatch(name);
+  }
+
+  /// Old names carry the stem, new ones start with the date, so plain name
+  /// order would rank every old copy above every new one.
+  int _datedOrder(String a, String b) {
+    String stamp(String name) =>
+        RegExp(r'\d{8}-\d{6}').firstMatch(name)?.group(0) ?? '';
+    final byStamp = stamp(b).compareTo(stamp(a));
+    return byStamp != 0 ? byStamp : b.compareTo(a);
   }
 
   /// Latest fixed name plus a dated copy, keeping the newest 7 dated
@@ -112,7 +120,7 @@ class DAVClient {
       final dated = (await _transport.propfind(root))
           .where(_isDatedName)
           .toList()
-        ..sort((a, b) => b.compareTo(a));
+        ..sort(_datedOrder);
       for (final name in dated.skip(7)) {
         await _transport.delete('$root/$name');
       }
@@ -128,7 +136,7 @@ class DAVClient {
     final dated = (await _transport.propfind(root))
         .where(_isDatedName)
         .toList()
-      ..sort((a, b) => b.compareTo(a));
+      ..sort(_datedOrder);
     return dated;
   }
 

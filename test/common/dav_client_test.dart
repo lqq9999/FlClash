@@ -371,9 +371,9 @@ void main() {
       final time = DateTime(2026, 12, 28, 12, 45, 6);
       expect(
         client.datedName(time, deviceName: 'OPPO Find N2'),
-        'backup-20261228-124506-OPPO Find N2.zip',
+        '20261228-124506-OPPO Find N2.zip',
       );
-      expect(client.datedName(time), 'backup-20261228-124506.zip');
+      expect(client.datedName(time), '20261228-124506.zip');
       expect(client.datedName(time, deviceName: '  '), client.datedName(time));
     });
 
@@ -390,6 +390,8 @@ void main() {
       for (final name in [
         'backup.zip',
         'backup-20261227-090000.zip',
+        '20261229-010203-phone.zip',
+        '20261226-010203.zip',
         'backup-20261228-124506-OPPO%20Find%20N2.zip',
         'backup-20261228-080000-%E5%AE%A2%E5%8E%85%E7%94%B5%E8%A7%86.zip',
         'unrelated-20261228-124506.zip',
@@ -398,9 +400,11 @@ void main() {
         server.files['$root/$name'] = const [1];
       }
       expect(await buildClient().listDatedBackups(), [
-        'backup-20261228-124506-OPPO Find N2.zip',
+        '20261228-124506-OPPO Find N2.zip',
         'backup-20261228-080000-客厅电视.zip',
         'backup-20261227-090000.zip',
+        '20261229-010203-phone.zip',
+        '20261226-010203.zip',
       ]);
     });
   });
