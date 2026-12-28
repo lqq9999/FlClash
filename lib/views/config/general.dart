@@ -1,10 +1,12 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/rulekit_api.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/rulekit.dart';
 import 'package:fl_clash/views/config/on_demand.dart';
 import 'package:fl_clash/views/config/override.dart';
 import 'package:fl_clash/views/config/user_agents.dart';
@@ -261,6 +263,53 @@ ConfigToggleItem _appSettingToggle({
   );
 }
 
+/// RuleKit extension local API switch + token (tap to copy).
+class RuleKitItems extends ConsumerStatefulWidget {
+  const RuleKitItems({super.key});
+
+  @override
+  ConsumerState<RuleKitItems> createState() => _RuleKitItemsState();
+}
+
+class _RuleKitItemsState extends ConsumerState<RuleKitItems> {
+  @override
+  Widget build(BuildContext context) {
+    final enabled = ModStore.ruleKitEnabled;
+    final token = ModStore.ruleKitToken;
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListItem.toggle(
+          title: const Text('RuleKit 接口'),
+          subtitle: const Text('127.0.0.1:$ruleKitPort，仅本机'),
+          value: enabled,
+          onChanged: (value) async {
+            final container = ProviderScope.containerOf(
+              context,
+              listen: false,
+            );
+            await ModStore.setRuleKitEnabled(value);
+            final error = await RuleKitService.sync(container);
+            if (error != null) {
+              dialogs.showBanner(error, level: BannerLevel.error);
+            }
+            if (mounted) setState(() {});
+          },
+        ),
+        if (enabled && token.isNotEmpty)
+          ListItem(
+            title: const Text('RuleKit 令牌'),
+            subtitle: Text(token),
+            onTap: () async {
+              await Clipboard.setData(ClipboardData(text: token));
+              dialogs.showBanner('RuleKit 令牌已复制');
+            },
+          ),
+      ],
+    );
+  }
+}
+
 class GeneralView extends ConsumerWidget {
   const GeneralView({super.key});
 
@@ -345,6 +394,7 @@ class GeneralView extends ConsumerWidget {
         AuthenticationAccountItem(),
         AuthenticationPasswordItem(),
       ],
+      const RuleKitItems(),
     ];
   }
 

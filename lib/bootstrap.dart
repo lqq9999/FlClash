@@ -12,6 +12,7 @@ import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart';
 import 'package:fl_clash/providers/providers.dart';
+import 'package:fl_clash/providers/rulekit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/views/disclaimer.dart';
 import 'package:fl_clash/views/navigation.dart';
@@ -158,6 +159,7 @@ class Bootstrap {
   ProviderContainer get _container => globalState.container;
 
   Future<void> _initApp() async {
+    unawaited(RuleKitService.sync(_container));
     unawaited(_container.read(systemActionProvider.notifier).updateTray());
     unawaited(_container.read(updateActionProvider.notifier).settle());
     unawaited(_container.read(updateActionProvider.notifier).checkUpdate());

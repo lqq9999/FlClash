@@ -1055,6 +1055,22 @@ class ModStore {
     await _prefs?.setInt('mod_webdav_last_backup_at', millis);
   }
 
+  // --- RuleKit local API: switch + bearer token, this device only. ---
+  static bool get ruleKitEnabled =>
+      _prefs?.getBool('mod_rulekit_enabled') ?? false;
+
+  static Future<void> setRuleKitEnabled(bool value) async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_rulekit_enabled', value);
+  }
+
+  static String get ruleKitToken => _prefs?.getString('mod_rulekit_token') ?? '';
+
+  static Future<void> setRuleKitToken(String value) async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_rulekit_token', value);
+  }
+
   /// Raw mod entries, for explicitly embedding in a backup archive.
   static Map<String, Object?> exportEntries() {
     final prefs = _prefs;
@@ -1065,7 +1081,9 @@ class ModStore {
         // along in a backup, and importEntries ignores it in old ones.
         if (key.startsWith('mod_') &&
             key != 'mod_webdav_auto_days' &&
-            key != 'mod_webdav_last_backup_at')
+            key != 'mod_webdav_last_backup_at' &&
+            key != 'mod_rulekit_enabled' &&
+            key != 'mod_rulekit_token')
           key: prefs.get(key),
     };
   }
@@ -1078,7 +1096,9 @@ class ModStore {
       if (!entry.key.startsWith('mod_')) continue;
       // Auto-backup state belongs to this device; a restore keeps it.
       if (entry.key == 'mod_webdav_auto_days' ||
-          entry.key == 'mod_webdav_last_backup_at') {
+          entry.key == 'mod_webdav_last_backup_at' ||
+          entry.key == 'mod_rulekit_enabled' ||
+          entry.key == 'mod_rulekit_token') {
         continue;
       }
       final value = entry.value;
