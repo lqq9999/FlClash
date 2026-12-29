@@ -173,6 +173,22 @@ class MeshStatus {
 }
 
 @immutable
+class MeshMcpHttps {
+  final bool enabled;
+  final List<String> domains;
+
+  const MeshMcpHttps({this.enabled = false, this.domains = const []});
+
+  factory MeshMcpHttps.fromJson(JsonMap json) => MeshMcpHttps(
+    enabled: json['enabled'] as bool? ?? false,
+    domains: _strings(json['domains']),
+  );
+
+  String get url =>
+      domains.isEmpty ? '' : 'https://${domains.first}/mcp';
+}
+
+@immutable
 class MeshPingResult {
   final Duration latency;
   final MeshPath path;

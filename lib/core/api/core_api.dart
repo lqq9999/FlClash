@@ -242,6 +242,8 @@ abstract interface class CoreApi {
 
   Future<MeshPingResult> pingPeer(String addr, {required Duration timeout});
 
+  Future<MeshMcpHttps> setTailnetMcpHttps(bool enabled);
+
   Future<void> startEngine();
 
   Future<void> stopEngine();

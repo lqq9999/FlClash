@@ -1093,6 +1093,13 @@ class ModStore {
     await _prefs?.setBool('mod_mcp_lan', value);
   }
 
+  static bool get mcpHttps => _prefs?.getBool('mod_mcp_https') ?? false;
+
+  static Future<void> setMcpHttps(bool value) async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_mcp_https', value);
+  }
+
   /// Raw mod entries, for explicitly embedding in a backup archive.
   static Map<String, Object?> exportEntries() {
     final prefs = _prefs;
@@ -1108,7 +1115,8 @@ class ModStore {
             key != 'mod_rulekit_token' &&
             key != 'mod_mcp_enabled' &&
             key != 'mod_mcp_token' &&
-            key != 'mod_mcp_lan')
+            key != 'mod_mcp_lan' &&
+            key != 'mod_mcp_https')
           key: prefs.get(key),
     };
   }
@@ -1126,7 +1134,8 @@ class ModStore {
           entry.key == 'mod_rulekit_token' ||
           entry.key == 'mod_mcp_enabled' ||
           entry.key == 'mod_mcp_token' ||
-          entry.key == 'mod_mcp_lan') {
+          entry.key == 'mod_mcp_lan' ||
+          entry.key == 'mod_mcp_https') {
         continue;
       }
       final value = entry.value;

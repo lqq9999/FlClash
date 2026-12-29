@@ -5,6 +5,9 @@ import 'package:fl_clash/common/mcp_api.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 class _FakeBackend implements McpBackend {
+  bool switched = false;
+  final applied = <String>[];
+
   @override
   String get token => 'test-token';
 
@@ -12,19 +15,90 @@ class _FakeBackend implements McpBackend {
   String get version => '0.9.7';
 
   @override
-  Future<Map<String, Object?>> callTool(
-    String name,
-    Map<String, Object?> arguments,
-  ) async => {'tool': name, 'arguments': arguments};
+  Future<Object?> callTool(String name, Map<String, Object?> arguments) async {
+    const writeTools = {
+      'select_proxy',
+      'refresh_profile',
+      'set_mode',
+      'add_node',
+      'close_connections',
+      'switch_profile',
+      'set_vpn',
+      'backup_webdav',
+      'add_rule',
+      'delete_rule',
+    };
+    if (writeTools.contains(name)) {
+      return McpToolOutcome(
+        {'ok': true, 'tool': name},
+        afterResponse: () async {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          applied.add(name);
+          switched = true;
+        },
+      );
+    }
+    if (name == 'select_proxy') {
+      return McpToolOutcome(
+        {'ok': true},
+        afterResponse: () async {
+          await Future<void>.delayed(const Duration(milliseconds: 200));
+          switched = true;
+        },
+      );
+    }
+    return {'tool': name, 'arguments': arguments};
+  }
 }
 
 void main() {
+  group('rankLanAddresses', () {
+    test('drops TUN fake-IP and link-local, prefers Wi-Fi LAN', () {
+      expect(
+        rankLanAddresses([
+          (interface: 'tun0', address: '198.18.0.1'),
+          (interface: 'wlan0', address: '192.168.3.20'),
+          (interface: 'wlan0', address: '169.254.1.2'),
+        ]),
+        ['192.168.3.20'],
+      );
+    });
+
+    test('ranks physical LAN above virtual and mobile data', () {
+      expect(
+        rankLanAddresses([
+          (interface: 'tailscale0', address: '100.72.6.91'),
+          (interface: 'rmnet0', address: '10.20.30.40'),
+          (interface: 'eth0', address: '172.20.0.5'),
+          (interface: 'wlan0', address: '192.168.1.8'),
+          (interface: 'tun0', address: '198.19.0.1'),
+          (interface: 'lo', address: '127.0.0.1'),
+        ]),
+        ['192.168.1.8', '172.20.0.5', '10.20.30.40', '100.72.6.91'],
+      );
+    });
+
+    test('dedupes and drops malformed addresses', () {
+      expect(
+        rankLanAddresses([
+          (interface: 'wlan0', address: '192.168.1.8'),
+          (interface: 'wlan1', address: '192.168.1.8'),
+          (interface: 'wlan0', address: 'not-an-ip'),
+          (interface: 'wlan0', address: '999.1.1.1'),
+        ]),
+        ['192.168.1.8'],
+      );
+    });
+  });
+
   group('McpServer', () {
+    late _FakeBackend backend;
     late McpServer server;
     late HttpClient client;
 
     setUp(() async {
-      server = McpServer(_FakeBackend());
+      backend = _FakeBackend();
+      server = McpServer(backend);
       await server.start(InternetAddress.loopbackIPv4);
       client = HttpClient();
     });
@@ -87,6 +161,92 @@ void main() {
       final result = (callBody as Map)['result'] as Map;
       expect(result['isError'], false);
       expect((result['structuredContent'] as Map)['tool'], 'get_status');
+    });
+
+    test('select_proxy replies before the switch side effect', () async {
+      final (_, body) = await post({
+        'jsonrpc': '2.0',
+        'id': 5,
+        'method': 'tools/call',
+        'params': {
+          'name': 'select_proxy',
+          'arguments': {'group': 'g', 'proxy': 'p'},
+        },
+      });
+      final result = (body as Map)['result'] as Map;
+      expect((result['structuredContent'] as Map)['ok'], true);
+      expect(backend.switched, isFalse);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(backend.switched, isTrue);
+    });
+
+    test('lists twenty tools and defers every write tool', () async {
+      final (_, listBody) = await post({
+        'jsonrpc': '2.0',
+        'id': 6,
+        'method': 'tools/list',
+      });
+      final tools = ((listBody as Map)['result'] as Map)['tools'] as List;
+      final names = [for (final tool in tools) (tool as Map)['name']];
+      expect(names.length, 20);
+      expect(
+        names,
+        containsAll([
+          'refresh_profile',
+          'set_mode',
+          'add_node',
+          'get_logs',
+          'get_exit_geo',
+          'close_connections',
+          'switch_profile',
+          'set_vpn',
+          'test_speed',
+          'query_route',
+          'backup_webdav',
+          'get_traffic',
+        ]),
+      );
+      for (final name in [
+        'refresh_profile',
+        'set_mode',
+        'add_node',
+        'close_connections',
+        'switch_profile',
+        'set_vpn',
+        'backup_webdav',
+      ]) {
+        final (_, body) = await post({
+          'jsonrpc': '2.0',
+          'id': 7,
+          'method': 'tools/call',
+          'params': {'name': name, 'arguments': <String, Object?>{}},
+        });
+        final result = (body as Map)['result'] as Map;
+        expect(result['isError'], false, reason: name);
+        expect(backend.applied, isNot(contains(name)), reason: name);
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      expect(
+        backend.applied,
+        containsAll([
+          'refresh_profile',
+          'set_mode',
+          'add_node',
+          'close_connections',
+          'switch_profile',
+          'set_vpn',
+          'backup_webdav',
+        ]),
+      );
+      for (final name in ['get_logs', 'get_exit_geo', 'test_speed', 'query_route', 'get_traffic']) {
+        final (_, body) = await post({
+          'jsonrpc': '2.0',
+          'id': 8,
+          'method': 'tools/call',
+          'params': {'name': name, 'arguments': <String, Object?>{}},
+        });
+        expect(((body as Map)['result'] as Map)['isError'], false);
+      }
     });
 
     test('notifications get 202 and unknown methods error', () async {

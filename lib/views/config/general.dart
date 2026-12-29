@@ -265,6 +265,34 @@ ConfigToggleItem _appSettingToggle({
   );
 }
 
+/// Rows expanded inside one section item form one continuous card: square
+/// joins between them, rounded only where the outer item itself ends.
+Widget _groupedRows(BuildContext context, List<Widget> rows) {
+  final outer = ItemPositionProvider.of(context)?.position;
+  return Column(
+    mainAxisSize: MainAxisSize.min,
+    children: [
+      for (var i = 0; i < rows.length; i++)
+        ItemPositionProvider(
+          position: switch ((
+            i == 0 &&
+                (outer == ItemPosition.start ||
+                    outer == ItemPosition.startAndEnd),
+            i == rows.length - 1 &&
+                (outer == ItemPosition.end ||
+                    outer == ItemPosition.startAndEnd),
+          )) {
+            (true, true) => ItemPosition.startAndEnd,
+            (true, false) => ItemPosition.start,
+            (false, true) => ItemPosition.end,
+            _ => ItemPosition.middle,
+          },
+          child: rows[i],
+        ),
+    ],
+  );
+}
+
 /// RuleKit extension local API switch + token (tap to copy).
 class RuleKitItems extends ConsumerStatefulWidget {
   const RuleKitItems({super.key});
@@ -278,37 +306,31 @@ class _RuleKitItemsState extends ConsumerState<RuleKitItems> {
   Widget build(BuildContext context) {
     final enabled = ModStore.ruleKitEnabled;
     final token = ModStore.ruleKitToken;
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        ListItem.toggle(
-          title: const Text('RuleKit 接口'),
-          subtitle: const Text('127.0.0.1:$ruleKitPort，仅本机'),
-          value: enabled,
-          onChanged: (value) async {
-            final container = ProviderScope.containerOf(
-              context,
-              listen: false,
-            );
-            await ModStore.setRuleKitEnabled(value);
-            final error = await RuleKitService.sync(container);
-            if (error != null) {
-              dialogs.showBanner(error, level: BannerLevel.error);
-            }
-            if (mounted) setState(() {});
+    return _groupedRows(context, [
+      ListItem.toggle(
+        title: const Text('RuleKit 接口'),
+        subtitle: const Text('127.0.0.1:$ruleKitPort，仅本机'),
+        value: enabled,
+        onChanged: (value) async {
+          final container = ProviderScope.containerOf(context, listen: false);
+          await ModStore.setRuleKitEnabled(value);
+          final error = await RuleKitService.sync(container);
+          if (error != null) {
+            dialogs.showBanner(error, level: BannerLevel.error);
+          }
+          if (mounted) setState(() {});
+        },
+      ),
+      if (enabled && token.isNotEmpty)
+        ListItem(
+          title: const Text('RuleKit 令牌'),
+          subtitle: Text(token),
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: token));
+            dialogs.showBanner('RuleKit 令牌已复制');
           },
         ),
-        if (enabled && token.isNotEmpty)
-          ListItem(
-            title: const Text('RuleKit 令牌'),
-            subtitle: Text(token),
-            onTap: () async {
-              await Clipboard.setData(ClipboardData(text: token));
-              dialogs.showBanner('RuleKit 令牌已复制');
-            },
-          ),
-      ],
-    );
+    ]);
   }
 }
 
@@ -344,51 +366,72 @@ class _McpItemsState extends ConsumerState<McpItems> {
   Widget build(BuildContext context) {
     final enabled = ModStore.mcpEnabled;
     final lan = ModStore.mcpLan;
+    final https = ModStore.mcpHttps;
+    final httpsUrl = McpService.https?.url ?? '';
     final token = ModStore.mcpToken;
     final host = lan && _addresses.isNotEmpty ? _addresses.first : '127.0.0.1';
     final url = 'http://$host:$mcpPort/mcp';
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
+    return _groupedRows(context, [
+      ListItem.toggle(
+        title: const Text('MCP 服务'),
+        subtitle: Text(lan ? '端口 $mcpPort，局域网可连' : '127.0.0.1:$mcpPort，仅本机'),
+        value: enabled,
+        onChanged: (value) async {
+          await ModStore.setMcpEnabled(value);
+          await _sync();
+        },
+      ),
+      if (enabled) ...[
         ListItem.toggle(
-          title: const Text('MCP 服务'),
-          subtitle: Text(lan ? '端口 $mcpPort，局域网可连' : '127.0.0.1:$mcpPort，仅本机'),
-          value: enabled,
+          title: const Text('MCP 局域网接入'),
+          subtitle: const Text('关=仅本机，开=局域网/Tailscale'),
+          value: lan,
           onChanged: (value) async {
-            await ModStore.setMcpEnabled(value);
+            await ModStore.setMcpLan(value);
             await _sync();
           },
         ),
-        if (enabled) ...[
-          ListItem.toggle(
-            title: const Text('MCP 局域网接入'),
-            subtitle: const Text('关=仅本机，开=局域网/Tailscale'),
-            value: lan,
-            onChanged: (value) async {
-              await ModStore.setMcpLan(value);
-              await _sync();
-            },
-          ),
+        ListItem.toggle(
+          title: const Text('MCP HTTPS 接入'),
+          subtitle: const Text('Tailscale 证书，443 端口'),
+          value: https,
+          onChanged: (value) async {
+            await ModStore.setMcpHttps(value);
+            await _sync();
+          },
+        ),
+        if (https)
           ListItem(
-            title: const Text('MCP 地址'),
-            subtitle: Text(url),
+            title: const Text('MCP HTTPS 地址'),
+            subtitle: Text(
+              httpsUrl.isEmpty ? '等 Tailscale 连上后显示' : httpsUrl,
+            ),
+            onTap: httpsUrl.isEmpty
+                ? null
+                : () async {
+                    await Clipboard.setData(ClipboardData(text: httpsUrl));
+                    dialogs.showBanner('MCP HTTPS 地址已复制');
+                  },
+          ),
+        ListItem(
+          title: const Text('MCP 地址'),
+          subtitle: Text(url),
+          onTap: () async {
+            await Clipboard.setData(ClipboardData(text: url));
+            dialogs.showBanner('MCP 地址已复制');
+          },
+        ),
+        if (token.isNotEmpty)
+          ListItem(
+            title: const Text('MCP 令牌'),
+            subtitle: Text(token),
             onTap: () async {
-              await Clipboard.setData(ClipboardData(text: url));
-              dialogs.showBanner('MCP 地址已复制');
+              await Clipboard.setData(ClipboardData(text: token));
+              dialogs.showBanner('MCP 令牌已复制');
             },
           ),
-          if (token.isNotEmpty)
-            ListItem(
-              title: const Text('MCP 令牌'),
-              subtitle: Text(token),
-              onTap: () async {
-                await Clipboard.setData(ClipboardData(text: token));
-                dialogs.showBanner('MCP 令牌已复制');
-              },
-            ),
-        ],
       ],
-    );
+    ]);
   }
 }
 

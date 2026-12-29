@@ -144,6 +144,13 @@ final class RpcCoreApi implements CoreApi {
       );
 
   @override
+  Future<MeshMcpHttps> setTailnetMcpHttps(bool enabled) => _call(
+    'mesh.mcpHttps',
+    (r) => MeshMcpHttps.fromJson(_object(r)),
+    params: {..._tailnet, 'enabled': enabled},
+  );
+
+  @override
   Future<void> startEngine() => _command('engine.start');
 
   @override

@@ -8,19 +8,82 @@ const mcpPort = 28767;
 
 const mcpProtocolVersions = ['2025-06-18', '2025-03-26', '2024-11-05'];
 
+/// LAN addresses worth showing for MCP, best first: TUN fake-IP and
+/// link-local dropped, virtual interfaces below physical ones.
+List<String> rankLanAddresses(
+  List<({String interface, String address})> candidates,
+) {
+  final scored = <({int score, int index, String address})>[];
+  final seen = <String>{};
+  for (var i = 0; i < candidates.length; i++) {
+    final candidate = candidates[i];
+    final octets = candidate.address.split('.').map(int.tryParse).toList();
+    if (octets.length != 4 ||
+        octets.any((o) => o == null || o < 0 || o > 255)) {
+      continue;
+    }
+    final a = octets[0]!;
+    final b = octets[1]!;
+    if (a == 0 ||
+        a == 127 ||
+        a >= 224 ||
+        (a == 198 && (b == 18 || b == 19)) ||
+        (a == 169 && b == 254)) {
+      continue;
+    }
+    if (!seen.add(candidate.address)) continue;
+    final range = switch ((a, b)) {
+      (192, 168) => 0,
+      (10, _) => 1,
+      (172, >= 16 && <= 31) => 2,
+      (100, >= 64 && <= 127) => 3,
+      _ => 4,
+    };
+    final name = candidate.interface.toLowerCase();
+    final virtual = RegExp(
+      r'^(tun|tap|utun|wg|ppp|docker|veth|virbr|vmnet|vbox|tailscale|clash|meta|sing|shadow|vpn)',
+    ).hasMatch(name);
+    final mobile = RegExp(r'^(rmnet|ccmni|pdp|wwan)').hasMatch(name);
+    final physical = RegExp(r'^(wlan|wifi|eth|en\d|ap\d)').hasMatch(name);
+    final penalty = virtual
+        ? 10
+        : mobile
+        ? 5
+        : physical
+        ? 0
+        : 2;
+    scored.add((
+      score: range + penalty,
+      index: i,
+      address: candidate.address,
+    ));
+  }
+  scored.sort(
+    (x, y) => x.score != y.score ? x.score - y.score : x.index - y.index,
+  );
+  return [for (final item in scored) item.address];
+}
+
 class McpToolError implements Exception {
   const McpToolError(this.message);
 
   final String message;
 }
 
+/// Tool outcome whose side effect runs after the HTTP response is sent.
+/// Switching proxies resets every connection, including this request's
+/// relay chain, so the reply must leave before the switch happens.
+class McpToolOutcome {
+  const McpToolOutcome(this.result, {this.afterResponse});
+
+  final Map<String, Object?> result;
+  final Future<void> Function()? afterResponse;
+}
+
 abstract class McpBackend {
   String get token;
   String get version;
-  Future<Map<String, Object?>> callTool(
-    String name,
-    Map<String, Object?> arguments,
-  );
+  Future<Object?> callTool(String name, Map<String, Object?> arguments);
 }
 
 Map<String, Object?> _tool(
@@ -76,6 +139,54 @@ final mcpTools = <Map<String, Object?>>[
   _tool('list_connections', '当前活动连接（主机、链路、规则、流量）', {
     'limit': {'type': 'integer', 'description': '最多返回条数，默认 100'},
   }),
+  _tool('refresh_profile', '刷新订阅（不填 name 刷新当前订阅）', {
+    'name': _stringProp('订阅名，可选'),
+  }),
+  _tool(
+    'set_mode',
+    '切换代理模式：rule 规则 / global 全局 / direct 直连',
+    {'mode': _stringProp('rule、global 或 direct')},
+    ['mode'],
+  ),
+  _tool(
+    'add_node',
+    '添加额外节点：分享链接或圈X/Surge/Loon 节点行，一行一个',
+    {'text': _stringProp('节点链接或节点行，可多行')},
+    ['text'],
+  ),
+  _tool('get_logs', '最近日志，可按级别过滤', {
+    'limit': {'type': 'integer', 'description': '最多返回条数，默认 100'},
+    'level': _stringProp('级别过滤，如 info/warning/error，可选'),
+  }),
+  _tool('get_exit_geo', '查落地 IP 与地区（不填 proxy 查当前出口）', {
+    'proxy': _stringProp('节点名，可选'),
+  }),
+  _tool('close_connections', '关闭连接（不填 ids 关全部）', {
+    'ids': {
+      'type': 'array',
+      'items': {'type': 'integer'},
+      'description': '连接 id 列表，可选',
+    },
+  }),
+  _tool('switch_profile', '切换到指定订阅', {
+    'name': _stringProp('订阅名'),
+  }, ['name']),
+  _tool(
+    'set_vpn',
+    '启动或停止 VPN',
+    {
+      'running': {'type': 'boolean', 'description': 'true 启动，false 停止'},
+    },
+    ['running'],
+  ),
+  _tool('test_speed', '测一个节点的真实下载速度（MB/s，耗时较长）', {
+    'proxy': _stringProp('节点名'),
+  }, ['proxy']),
+  _tool('query_route', '查域名会走哪个策略组/节点（GEOSITE/GEOIP 规则不评估）', {
+    'domain': _stringProp('域名'),
+  }, ['domain']),
+  _tool('backup_webdav', '立即备份到 WebDAV', {}),
+  _tool('get_traffic', '流量统计（实时速率与累计）', {}),
 ];
 
 class McpServer {
@@ -105,6 +216,7 @@ class McpServer {
   }
 
   Future<void> _handle(HttpRequest request) async {
+    final deferred = <Future<void> Function()>[];
     final response = request.response;
     response.headers
       ..set('Access-Control-Allow-Origin', '*')
@@ -146,7 +258,7 @@ class McpServer {
       if (decoded is List) {
         final replies = <Map<String, Object?>>[];
         for (final item in decoded) {
-          final reply = await _dispatch(item);
+          final reply = await _dispatch(item, deferred);
           if (reply != null) replies.add(reply);
         }
         if (replies.isEmpty) {
@@ -157,7 +269,7 @@ class McpServer {
         await response.close();
         return;
       }
-      final reply = await _dispatch(decoded);
+      final reply = await _dispatch(decoded, deferred);
       if (reply == null) {
         response.statusCode = HttpStatus.accepted;
       } else {
@@ -168,6 +280,9 @@ class McpServer {
       response.write(json.encode({'error': '$e'}));
     }
     await response.close();
+    for (final action in deferred) {
+      unawaited(action());
+    }
   }
 
   Map<String, Object?> _rpcError(Object? id, int code, String message) => {
@@ -182,7 +297,10 @@ class McpServer {
     'result': result,
   };
 
-  Future<Map<String, Object?>?> _dispatch(Object? message) async {
+  Future<Map<String, Object?>?> _dispatch(
+    Object? message,
+    List<Future<void> Function()> deferred,
+  ) async {
     if (message is! Map) return _rpcError(null, -32600, 'invalid request');
     final id = message['id'];
     final method = '${message['method'] ?? ''}';
@@ -207,7 +325,7 @@ class McpServer {
       case 'tools/list':
         return _rpcResult(id, {'tools': mcpTools});
       case 'tools/call':
-        return _callTool(id, params);
+        return _callTool(id, params, deferred);
       default:
         return _rpcError(id, -32601, 'method not found: $method');
     }
@@ -216,6 +334,7 @@ class McpServer {
   Future<Map<String, Object?>> _callTool(
     Object? id,
     Map<String, Object?> params,
+    List<Future<void> Function()> deferred,
   ) async {
     final name = '${params['name'] ?? ''}';
     if (!mcpTools.any((tool) => tool['name'] == name)) {
@@ -225,7 +344,13 @@ class McpServer {
         ? (params['arguments'] as Map).cast<String, Object?>()
         : <String, Object?>{};
     try {
-      final result = await _backend.callTool(name, arguments);
+      final outcome = await _backend.callTool(name, arguments);
+      final result = outcome is McpToolOutcome
+          ? outcome.result
+          : (outcome as Map).cast<String, Object?>();
+      if (outcome is McpToolOutcome && outcome.afterResponse != null) {
+        deferred.add(outcome.afterResponse!);
+      }
       return _rpcResult(id, {
         'content': [
           {'type': 'text', 'text': json.encode(result)},
