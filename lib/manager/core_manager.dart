@@ -454,6 +454,16 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     ref.read(providersProvider.notifier).setProvider(provider);
   }
 
+  // Teardown of WG/MASQUE tunnels and geo DB refresh failures are not
+  // actionable; keep them in the log, never as banners.
+  bool _isTeardownNoise(String payload) =>
+      payload.contains('handle_outgoing') ||
+      payload.contains('handle_incoming') ||
+      payload.contains('TUN device was deleted') ||
+      payload.contains('Unexpected error on tun interface') ||
+      payload.contains('channel closed') ||
+      payload.startsWith('updateGeoData');
+
   void _onLogs(List<LogEntry> entries) {
     if (entries.isEmpty) return;
     final logs = entries.map(logOf).toList(growable: false);
@@ -464,6 +474,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     );
     for (final (index, log) in logs.indexed) {
       if (log.logLevel != LogLevel.error ||
+          _isTeardownNoise(log.payload) ||
           entries[index].time < _shownSince ||
           _bannerShownAt.containsKey(log.payload)) {
         continue;

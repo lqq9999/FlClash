@@ -1447,22 +1447,47 @@ index 9b6f952e..a46601f3 100644
        "type": "object",
        "properties": {
 diff --git a/vendor/gotatun/src/device/mod.rs b/vendor/gotatun/src/device/mod.rs
-index ec7968ca..2f5dcbfe 100644
+index ec7968ca..d1f91d32 100644
 --- a/vendor/gotatun/src/device/mod.rs
 +++ b/vendor/gotatun/src/device/mod.rs
-@@ -836,7 +836,11 @@ impl<T: DeviceTransports> DeviceState<T> {
+@@ -685,10 +685,11 @@ impl<T: DeviceTransports> DeviceState<T> {
+         };
+ 
+         loop {
+-            let (src_buf, addr) = udp_rx
+-                .recv_from(&mut packet_pool)
+-                .await
+-                .map_err(Error::IoError)?;
++            let (src_buf, addr) = match udp_rx.recv_from(&mut packet_pool).await {
++                Ok(v) => v,
++                Err(e) if crate::tun::buffer::is_channel_closed(&e) => return Ok(()),
++                Err(e) => return Err(Error::IoError(e)),
++            };
+             let parsed_packet = match rate_limiter.verify_packet(addr, src_buf) {
+                 Ok(packet) => packet,
+                 Err(TunnResult::WriteToNetwork(WgKind::CookieReply(cookie))) => {
+@@ -805,6 +806,10 @@ impl<T: DeviceTransports> DeviceState<T> {
+                     }
+ 
+                     if let Err(e) = tun_tx.send(packet).await {
++                        if crate::tun::buffer::is_channel_closed(&e) {
++                            tracing::debug!("tun interface channel closed: {e:?}");
++                            return Ok(());
++                        }
+                         tracing::trace!("buffered_tun_send.send failed");
+                         return Err(Error::IoError(e));
+                     }
+@@ -836,6 +841,10 @@ impl<T: DeviceTransports> DeviceState<T> {
              let packets = match tun_rx.recv(&mut packet_pool).await {
                  Ok(packets) => packets,
                  Err(e) => {
--                    tracing::error!("Unexpected error on tun interface: {e:?}");
 +                    if crate::tun::buffer::is_channel_closed(&e) {
 +                        tracing::debug!("tun interface channel closed: {e:?}");
-+                    } else {
-+                        tracing::error!("Unexpected error on tun interface: {e:?}");
++                        return Ok(());
 +                    }
+                     tracing::error!("Unexpected error on tun interface: {e:?}");
                      return Err(Error::IoError(e));
                  }
-             };
 diff --git a/vendor/gotatun/src/tun/buffer.rs b/vendor/gotatun/src/tun/buffer.rs
 index 9b52ddc0..59c4c67b 100644
 --- a/vendor/gotatun/src/tun/buffer.rs
