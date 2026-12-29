@@ -89,7 +89,7 @@ index 98e750d0..865b8767 100644
      async fn a_failed_ping_names_the_peer_as_an_unavailable_target() {
          let err = control_with(Arc::new(Keyed))
 diff --git a/crates/common/src/mesh.rs b/crates/common/src/mesh.rs
-index eefa44d2..6aed6806 100644
+index eefa44d2..d043eb40 100644
 --- a/crates/common/src/mesh.rs
 +++ b/crates/common/src/mesh.rs
 @@ -297,9 +297,29 @@ mod control {
@@ -100,7 +100,7 @@ index eefa44d2..6aed6806 100644
 +        /// Lets peers reach the host's MCP server over HTTPS on this device's network
 +        /// address, or stops them; answers the names a certificate can be presented for.
 +        /// `Unsupported` for a network that cannot.
-+        async fn set_mcp_https(&self, enabled: bool) -> io::Result<McpHttpsState> {
++        async fn set_mcp_https(&self, enabled: bool) -> io::Result<super::McpHttpsState> {
 +            let _ = enabled;
 +            Err(io::Error::new(
 +                io::ErrorKind::Unsupported,
