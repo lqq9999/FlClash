@@ -31,7 +31,7 @@ jobs:
         with:
           submodules: recursive
       - name: Pin concord
-        run: git -C concord fetch origin && git -C concord checkout 3fd21b666942544e40d8a3e50654271f1411788a
+        run: git -C concord fetch origin && git -C concord checkout 13e86c8b92685261a6f78f70b454f0775dd611f6
       - name: Fetch CA certificates
         shell: bash
         run: |
