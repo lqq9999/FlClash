@@ -858,10 +858,10 @@ index a0ba02f6..96f4302e 100644
  var (
 diff --git a/crates/tsnet/go/mcp_https.go b/crates/tsnet/go/mcp_https.go
 new file mode 100644
-index 00000000..823cc1b6
+index 00000000..93d6835b
 --- /dev/null
 +++ b/crates/tsnet/go/mcp_https.go
-@@ -0,0 +1,204 @@
+@@ -0,0 +1,208 @@
 +package main
 +
 +/*
@@ -936,7 +936,7 @@ index 00000000..823cc1b6
 +// setMCPHTTPS records the switch and answers with the names the node can present a
 +// certificate for, which is where a peer reaches it: https://<domain>/mcp.
 +func (n *node) setMCPHTTPS(enabled bool) ([]byte, error) {
-+	n.mcpHTTPS.Store(enabled)
++	was := n.mcpHTTPS.Swap(enabled)
 +	domains := []string{}
 +	if n.server != nil {
 +		if got := n.server.CertDomains(); got != nil {
@@ -945,7 +945,11 @@ index 00000000..823cc1b6
 +	}
 +	if enabled && len(domains) > 0 {
 +		n.installACMETransport()
-+		if state, _ := n.certState(); state != "ready" && n.mcpHTTPSPrefetching.CompareAndSwap(false, true) {
++		// Prefetch only when the switch turns on (or no attempt has run
++		// yet, e.g. domains arrived after the switch): this is also the
++		// status query path, and restarting here would overwrite a
++		// failed state with pending on every query.
++		if state, _ := n.certState(); (!was || state == "") && state != "ready" && n.mcpHTTPSPrefetching.CompareAndSwap(false, true) {
 +			n.setCertState("pending", "")
 +			go n.prefetchMCPHTTPSCert(domains)
 +		}
@@ -1291,3 +1295,29 @@ index 9b6f952e..a46601f3 100644
      "OutboundIpParams": {
        "type": "object",
        "properties": {
+diff --git a/vendor/tailscale/ipn/localapi/cert.go b/vendor/tailscale/ipn/localapi/cert.go
+index ca7ee76c..43cf3d69 100644
+--- a/vendor/tailscale/ipn/localapi/cert.go
++++ b/vendor/tailscale/ipn/localapi/cert.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+-//go:build !ios && !android && !js && !ts_omit_acme
++//go:build !js && !ts_omit_acme
+ 
+ package localapi
+ 
+diff --git a/vendor/tailscale/ipn/localapi/disabled_stubs.go b/vendor/tailscale/ipn/localapi/disabled_stubs.go
+index 0d16de88..e759db30 100644
+--- a/vendor/tailscale/ipn/localapi/disabled_stubs.go
++++ b/vendor/tailscale/ipn/localapi/disabled_stubs.go
+@@ -1,7 +1,7 @@
+ // Copyright (c) Tailscale Inc & contributors
+ // SPDX-License-Identifier: BSD-3-Clause
+ 
+-//go:build ios || android || js
++//go:build js
+ 
+ package localapi
+ 
