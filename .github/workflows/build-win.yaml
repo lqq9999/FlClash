@@ -27,7 +27,12 @@ jobs:
         run: git config --global core.longpaths true
       - name: Pin concord
         shell: bash
-        run: git -C concord fetch origin && git -C concord checkout 75f4014f32e149732979cf167485820199263400 && git -C concord apply ../patches/concord-mcp-https.patch
+        run: |
+          git -C concord config core.autocrlf false
+          git -C concord fetch origin
+          git -C concord checkout 75f4014f32e149732979cf167485820199263400
+          git -C concord reset --hard HEAD
+          git -C concord apply --ignore-whitespace ../patches/concord-mcp-https.patch
       - name: Fetch CA certificates
         shell: bash
         run: |
