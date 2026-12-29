@@ -485,10 +485,10 @@ index 6585c8b9..930a8dc7 100644
      fn pipe(&self, conn: i64) -> Option<Arc<Pipe>> {
 diff --git a/crates/mesh/src/via/mcp_https.rs b/crates/mesh/src/via/mcp_https.rs
 new file mode 100644
-index 00000000..771a4979
+index 00000000..71e7f619
 --- /dev/null
 +++ b/crates/mesh/src/via/mcp_https.rs
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,157 @@
 +//! The HTTPS port peers reach the host's MCP server on. The stack's listener outranks its
 +//! admitted port table, so it hangs only while the switch is on.
 +
@@ -498,7 +498,6 @@ index 00000000..771a4979
 +use concord_common::sync::lock;
 +use concord_proxy::stack::{NetStream, Stack};
 +use concord_tsnet::Conns;
-+use tokio::io::AsyncReadExt as _;
 +use tokio_util::sync::CancellationToken;
 +
 +use super::{Pipe, STREAM_SLOTS, Via, pump_stream};
@@ -1011,7 +1010,7 @@ index fc94b519..ba68185d 100644
  ts_omit_aws
  ts_omit_kube
 diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
-index 9536b5c6..0901ffc2 100644
+index 9536b5c6..c39c49d6 100644
 --- a/crates/tsnet/src/lib.rs
 +++ b/crates/tsnet/src/lib.rs
 @@ -115,6 +115,7 @@ pub struct Library {
@@ -1032,7 +1031,23 @@ index 9536b5c6..0901ffc2 100644
                  link_changed: std::mem::transmute::<*const c_void, LinkFn>(link_ptr),
                  stop: std::mem::transmute::<*const c_void, StopFn>(stop_ptr),
                  conn_ready: std::mem::transmute::<*const c_void, ReadyFn>(ready_ptr),
-@@ -494,6 +498,26 @@ impl Node {
+@@ -288,6 +292,7 @@ struct Bound {
+     query_dns: QueryFn,
+     control: ControlFn,
+     serve_peerapi: PeerApiFn,
++    serve_mcp_https: Option<PeerApiFn>,
+     link_changed: LinkFn,
+     stop: StopFn,
+     conn_ready: ReadyFn,
+@@ -310,6 +315,7 @@ impl Bound {
+             query_dns: self.query_dns,
+             control: self.control,
+             serve_peerapi: self.serve_peerapi,
++            serve_mcp_https: self.serve_mcp_https,
+             link_changed: self.link_changed,
+             stop: self.stop,
+             conn_ready: self.conn_ready,
+@@ -494,6 +500,26 @@ impl Node {
          }
      }
  
@@ -1059,7 +1074,7 @@ index 9536b5c6..0901ffc2 100644
      /// The device's network changed under the node; it reopens its sockets and finds its paths
      /// again, in the background.
      pub fn link_changed(&self) {
-@@ -1139,10 +1163,11 @@ mod tests {
+@@ -1139,10 +1165,11 @@ mod tests {
                  cause: "unexpected symbol".to_string(),
              }),
          });
