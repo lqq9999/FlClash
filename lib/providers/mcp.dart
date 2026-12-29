@@ -4,7 +4,7 @@ import 'dart:io';
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/mcp_api.dart';
 import 'package:fl_clash/common/rulekit_api.dart';
-import 'package:fl_clash/core/core.dart' show MeshMcpHttps;
+import 'package:fl_clash/core/core.dart' show MeshMcpHttps, MeshPeer;
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
 import 'package:fl_clash/plugins/app.dart' show readDeviceName;
@@ -132,6 +132,11 @@ class _McpBackend implements McpBackend {
         'query_route' => await _queryRoute(arguments),
         'backup_webdav' => _backupWebdav(),
         'get_traffic' => _traffic(),
+        'list_profiles' => _listProfiles(),
+        'get_node' => await _getNode(arguments),
+        'test_group_delay' => await _testGroupDelay(arguments),
+        'get_dns' => _getDns(),
+        'get_tailscale' => _getTailscale(),
         _ => throw McpToolError('unknown tool: $name'),
       };
     } on RuleKitError catch (e) {
@@ -660,6 +665,151 @@ class _McpBackend implements McpBackend {
       'totalUpload': total.up,
       'totalDownload': total.down,
       'connections': _container.read(connectionBookProvider).count,
+    };
+  }
+  Map<String, Object?> _listProfiles() {
+    final currentId = _container.read(currentProfileIdProvider);
+    return {
+      'profiles': [
+        for (final profile in _container.read(profilesProvider))
+          {
+            'id': '${profile.id}',
+            'name': profile.realLabel,
+            'type': profile.type.name,
+            'current': profile.id == currentId,
+            'hasUrl': profile.url.isNotEmpty,
+            'autoUpdate': profile.autoUpdate,
+            'lastUpdate': profile.lastUpdateDate?.toIso8601String(),
+            if (profile.subscriptionInfo case final info?)
+              'subscription': {
+                'upload': info.upload,
+                'download': info.download,
+                'total': info.total,
+                'expire': info.expireDate?.toIso8601String(),
+              },
+          },
+      ],
+    };
+  }
+
+  static const _sensitiveKeys = {
+    'password',
+    'uuid',
+    'private-key',
+    'pre-shared-key',
+    'auth-key',
+    'token',
+    'secret',
+    'psk',
+  };
+
+  Object? _masked(String key, Object? value) {
+    final lower = key.toLowerCase();
+    if (_sensitiveKeys.contains(lower) ||
+        lower.endsWith('password') ||
+        lower.endsWith('private-key')) {
+      return '••••••';
+    }
+    if (value is Map) {
+      return {
+        for (final entry in value.entries)
+          '${entry.key}': _masked('${entry.key}', entry.value),
+      };
+    }
+    if (value is List) {
+      return [for (final item in value) _masked(key, item)];
+    }
+    return value;
+  }
+
+  Future<Map<String, Object?>> _getNode(Map<String, Object?> args) async {
+    final proxyName = _arg(args, 'proxy');
+    if (proxyName.isEmpty) throw const McpToolError('proxy 不能为空');
+    final definition = await _container
+        .read(coreHandlerProvider)
+        .api
+        .proxyDefinition(proxyName);
+    if (definition == null) {
+      throw McpToolError('内核里没有这个节点（或内核未运行）：$proxyName');
+    }
+    return {'proxy': proxyName, 'definition': _masked('', definition)};
+  }
+
+  Future<Map<String, Object?>> _testGroupDelay(
+    Map<String, Object?> args,
+  ) async {
+    final groupName = _arg(args, 'group');
+    final group = _container.read(groupsProvider).getGroup(groupName);
+    if (group == null) throw McpToolError('策略组不存在或内核未运行：$groupName');
+    final url = group.testUrl?.isNotEmpty == true
+        ? group.testUrl!
+        : _container.read(realTestUrlProvider());
+    await _container
+        .read(proxiesActionProvider.notifier)
+        .delayTest(group.all, url);
+    final delays = _container.read(delayDataSourceProvider)[url] ?? const {};
+    return {
+      'group': groupName,
+      'now': group.now,
+      'url': url,
+      'results': [
+        for (final proxy in group.all)
+          {'proxy': proxy.name, 'delayMs': delays[proxy.name] ?? -1},
+      ],
+    };
+  }
+
+  Map<String, Object?> _getDns() {
+    final dns = _container.read(patchClashConfigProvider).dns;
+    return {
+      'enable': dns.enable,
+      'listen': dns.listen,
+      'enhancedMode': dns.enhancedMode.name,
+      'fakeIpRange': dns.fakeIpRange,
+      'ipv6': dns.ipv6,
+      'respectRules': dns.respectRules,
+      'nameserver': dns.nameserver,
+      'defaultNameserver': dns.defaultNameserver,
+      'fallback': dns.fallback,
+      'proxyServerNameserver': dns.proxyServerNameserver,
+      'directNameserver': dns.directNameserver,
+      'nameserverPolicy': dns.nameserverPolicy,
+    };
+  }
+
+  Map<String, Object?> _peerJson(MeshPeer peer) => {
+    'name': peer.name,
+    'dnsName': peer.dnsName,
+    'addrs': peer.addrs,
+    'os': peer.os,
+    'online': peer.online,
+    'exitOption': peer.exitOption,
+    'routes': peer.routes,
+    'rx': peer.rx,
+    'tx': peer.tx,
+  };
+
+  Map<String, Object?> _getTailscale() {
+    final setting = _container.read(tailscaleSettingProvider);
+    final status = _container.read(tailnetStatusProvider).current;
+    return {
+      'enabled': setting.enable,
+      'hostname': setting.hostname,
+      'acceptRoutes': setting.acceptRoutes,
+      'exitNodeSetting': setting.exitNode,
+      'mcpHttps': {
+        'enabled': McpService.https?.enabled ?? false,
+        'domains': McpService.https?.domains ?? const <String>[],
+        'error': McpService.httpsError,
+      },
+      'state': status?.state.name,
+      'tailnet': status?.name,
+      'error': status?.error,
+      'own': status?.own == null ? null : _peerJson(status!.own!),
+      'exitNode': status?.exitPeer?.name,
+      'peers': [
+        for (final peer in status?.peers ?? const <MeshPeer>[]) _peerJson(peer),
+      ],
     };
   }
 }

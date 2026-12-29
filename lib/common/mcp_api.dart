@@ -187,6 +187,15 @@ final mcpTools = <Map<String, Object?>>[
   }, ['domain']),
   _tool('backup_webdav', '立即备份到 WebDAV', {}),
   _tool('get_traffic', '流量统计（实时速率与累计）', {}),
+  _tool('list_profiles', '订阅列表（不含订阅链接）', {}),
+  _tool('get_node', '节点详情，密码/密钥等敏感字段打码', {
+    'proxy': _stringProp('节点名'),
+  }, ['proxy']),
+  _tool('test_group_delay', '测一个策略组全部成员的延迟（毫秒，-1 超时）', {
+    'group': _stringProp('策略组名'),
+  }, ['group']),
+  _tool('get_dns', '当前 DNS 配置', {}),
+  _tool('get_tailscale', '内置 Tailscale 状态与设备列表（不含密钥）', {}),
 ];
 
 class McpServer {

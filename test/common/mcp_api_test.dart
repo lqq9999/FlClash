@@ -180,7 +180,7 @@ void main() {
       expect(backend.switched, isTrue);
     });
 
-    test('lists twenty tools and defers every write tool', () async {
+    test('lists twenty-five tools and defers every write tool', () async {
       final (_, listBody) = await post({
         'jsonrpc': '2.0',
         'id': 6,
@@ -188,7 +188,7 @@ void main() {
       });
       final tools = ((listBody as Map)['result'] as Map)['tools'] as List;
       final names = [for (final tool in tools) (tool as Map)['name']];
-      expect(names.length, 20);
+      expect(names.length, 25);
       expect(
         names,
         containsAll([
@@ -204,6 +204,11 @@ void main() {
           'query_route',
           'backup_webdav',
           'get_traffic',
+          'list_profiles',
+          'get_node',
+          'test_group_delay',
+          'get_dns',
+          'get_tailscale',
         ]),
       );
       for (final name in [
