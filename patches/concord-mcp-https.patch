@@ -1,0 +1,1136 @@
+diff --git a/.agents/reference-choices/wire.md b/.agents/reference-choices/wire.md
+index 37e1ce29..baf75de6 100644
+--- a/.agents/reference-choices/wire.md
++++ b/.agents/reference-choices/wire.md
+@@ -212,6 +212,7 @@ tunables. `module::*` covers every constant in that module and its submodules th
+ | `proxy::stack::inbound::TAG` | The top bit of a netstack accept tag, marking a connection admitted by a port table; an identifier, not a tunable |
+ | `tsnet::PEERAPI_PORT` | The port `tsnet`'s fake PeerAPI listener advertises, CTS_PEERAPI_PORT (`crates/tsnet/go/cts.h:150`; `tailscale v1.106.3-sing-box-1.15-mod.1` `ipn/ipnlocal/peerapi.go` `newFakePeerAPIListener`) |
+ | `tsnet::CONTROL_OK`, `tsnet::CONTROL_TIMEOUT` | Outcomes of a control request from the library, CTS_CONTROL_* (`crates/tsnet/go/cts.h`) |
++| `mesh::via::mcp_https::MCP_HTTPS_PORT` | The standard HTTPS port, 443: peers reach the node's certificate name at `https://<domain>/mcp` with no port written |
+ | `proxy::server::shadowquic::crypto::*` | RFC 8446 §6 alerts decrypt_error = 51 and internal_error = 80; RFC 9001 §5.3 QUIC AEAD 12-byte IV and 16-byte tag; RFC 9000 §15 QUIC v1 = 0x00000001; RFC 9000 §18.2 transport parameter IDs (`0x00`, `0x0f`) |
+ | `proxy::server::shadowquic::forwarder::MAX_DCID_LEN`, `proxy::server::shadowquic::forwarder::MIN_DCID_LEN`, `proxy::server::shadowquic::forwarder::MIN_QUIC_INITIAL_LEN`, `proxy::server::shadowquic::forwarder::QUIC_V1_BYTES` | RFC 9000 §7.2 / §17.2 Initial DCID 8..=20 bytes; RFC 9000 §14.1 minimum 1200-byte Initial datagram; RFC 9000 §15 QUIC v1 version bytes `[0, 0, 0, 1]` |
+ | `platform::mem::process_memory_footprint::REV1_COUNT`, `platform::mem::process_memory_footprint::TASK_VM_INFO` | Apple `<mach/task_info.h>` `TASK_VM_INFO = 22` and `TASK_VM_INFO_REV1_COUNT` (`size_of::<TaskVmInfoRev1>() / size_of::<u32>()`, `sing` `v0.9.7` `common/memory/memory_darwin.go:40-46`) |
+diff --git a/crates/api/src/control/mesh.rs b/crates/api/src/control/mesh.rs
+index 98e750d0..4f52895e 100644
+--- a/crates/api/src/control/mesh.rs
++++ b/crates/api/src/control/mesh.rs
+@@ -92,6 +92,22 @@ impl Control {
+         Ok(Empty {})
+     }
+ 
++    pub(super) async fn mesh_mcp_https(
++        &self,
++        params: MeshMcpHttpsParams,
++    ) -> Result<MeshMcpHttpsResult, ApiError> {
++        let mesh = self.mesh(params.network);
++        let domains = mesh
++            .control
++            .set_mcp_https(params.enabled)
++            .await
++            .map_err(|err| map_control_err(mesh.target, None, err))?;
++        Ok(MeshMcpHttpsResult {
++            enabled: params.enabled,
++            domains,
++        })
++    }
++
+     pub(super) async fn mesh_ping(
+         &self,
+         params: MeshPingParams,
+@@ -227,6 +243,11 @@ mod tests {
+             Ok(())
+         }
+ 
++        async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++            lock(&self.asked).push(format!("mcp_https {enabled}"));
++            Ok(vec!["laptop.example.ts.net".into()])
++        }
++
+         async fn ping(
+             &self,
+             peer: IpAddr,
+@@ -344,6 +365,32 @@ mod tests {
+         }
+     }
+ 
++    #[tokio::test]
++    async fn mcp_https_answers_the_domains_and_names_the_network_when_it_cannot() {
++        let tailnet = Tailnet::waiting_for_login();
++        let got = control_with(tailnet.clone())
++            .mesh_mcp_https(MeshMcpHttpsParams {
++                network: MeshNetwork::Tailscale,
++                enabled: true,
++            })
++            .await
++            .unwrap();
++        assert!(got.enabled);
++        assert_eq!(got.domains, ["laptop.example.ts.net"]);
++        assert_eq!(*lock(&tailnet.asked), ["mcp_https true"]);
++
++        let err = control_with(Arc::new(Keyed))
++            .mesh_mcp_https(MeshMcpHttpsParams {
++                network: MeshNetwork::Tailscale,
++                enabled: false,
++            })
++            .await
++            .unwrap_err();
++        assert!(
++            matches!(&err.data, ErrorData::Unavailable { target } if target.as_deref() == Some("mesh.tailscale"))
++        );
++    }
++
+     #[tokio::test]
+     async fn a_failed_ping_names_the_peer_as_an_unavailable_target() {
+         let err = control_with(Arc::new(Keyed))
+diff --git a/crates/common/src/mesh.rs b/crates/common/src/mesh.rs
+index eefa44d2..be2a133f 100644
+--- a/crates/common/src/mesh.rs
++++ b/crates/common/src/mesh.rs
+@@ -297,6 +297,17 @@ mod control {
+         }
+ 
+         async fn ping(&self, peer: IpAddr, deadline: tokio::time::Instant) -> io::Result<MeshPing>;
++
++        /// Lets peers reach the host's MCP server over HTTPS on this device's network
++        /// address, or stops them; answers the names a certificate can be presented for.
++        /// `Unsupported` for a network that cannot.
++        async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++            let _ = enabled;
++            Err(io::Error::new(
++                io::ErrorKind::Unsupported,
++                "this network cannot serve MCP over HTTPS",
++            ))
++        }
+     }
+ }
+ 
+diff --git a/crates/mesh/src/control.rs b/crates/mesh/src/control.rs
+index 4e7a6eda..982b6e13 100644
+--- a/crates/mesh/src/control.rs
++++ b/crates/mesh/src/control.rs
+@@ -49,6 +49,22 @@ pub(crate) fn set_exit_node(exit_node: &str) -> String {
+     json!({"op": "set_exit_node", "exit_node": exit_node}).to_string()
+ }
+ 
++pub(crate) fn mcp_https(enabled: bool) -> String {
++    json!({"op": "mcp_https", "enabled": enabled}).to_string()
++}
++
++#[derive(Default, Deserialize)]
++#[serde(default)]
++struct McpHttpsReply {
++    domains: Vec<String>,
++}
++
++/// The names the node can present a certificate for (`crates/tsnet/go/mcp_https.go`).
++pub(crate) fn mcp_https_reply(reply: &str) -> io::Result<Vec<String>> {
++    let reply: McpHttpsReply = serde_json::from_str(reply)?;
++    Ok(reply.domains)
++}
++
+ pub(crate) fn ping(peer: IpAddr, timeout: Duration) -> String {
+     json!({"op": "ping", "addr": peer.to_string(), "timeout_ms": timeout_ms(timeout)}).to_string()
+ }
+@@ -297,6 +313,15 @@ mod tests {
+         let traffic_req: serde_json::Value =
+             serde_json::from_str(&traffic(Duration::from_secs(30))).unwrap();
+         assert_eq!(traffic_req, json!({"op": "traffic", "timeout_ms": 30_000}));
++        let mcp_req: serde_json::Value = serde_json::from_str(&mcp_https(true)).unwrap();
++        assert_eq!(mcp_req, json!({"op": "mcp_https", "enabled": true}));
++        assert_eq!(
++            mcp_https_reply(r#"{"enabled":true,"domains":["laptop.example.ts.net"]}"#).unwrap(),
++            ["laptop.example.ts.net"]
++        );
++        assert!(mcp_https_reply(r#"{"enabled":false,"domains":[]}"#)
++            .unwrap()
++            .is_empty());
+         let exit_req: serde_json::Value = serde_json::from_str(&set_exit_node("auto:any")).unwrap();
+         assert_eq!(
+             exit_req,
+diff --git a/crates/mesh/src/launch.rs b/crates/mesh/src/launch.rs
+index 23204e01..fd595c82 100644
+--- a/crates/mesh/src/launch.rs
++++ b/crates/mesh/src/launch.rs
+@@ -25,6 +25,7 @@ pub(super) trait NodeOps: Send + 'static {
+     fn query_dns(&self, id: u64, query: &[u8]) -> bool;
+     fn control(&self, id: u64, request: &str) -> bool;
+     fn serve_peerapi(&self, conn: i64, remote: SocketAddr, local: SocketAddr) -> bool;
++    fn serve_mcp_https(&self, conn: i64, remote: SocketAddr, local: SocketAddr) -> bool;
+     fn link_changed(&self);
+ }
+ 
+@@ -49,6 +50,10 @@ impl NodeOps for Node {
+         Node::serve_peerapi(self, conn, remote, local)
+     }
+ 
++    fn serve_mcp_https(&self, conn: i64, remote: SocketAddr, local: SocketAddr) -> bool {
++        Node::serve_mcp_https(self, conn, remote, local)
++    }
++
+     fn link_changed(&self) {
+         Node::link_changed(self);
+     }
+@@ -147,6 +152,16 @@ impl NodeOps for ManagedNode {
+         }
+     }
+ 
++    fn serve_mcp_https(&self, conn: i64, remote: SocketAddr, local: SocketAddr) -> bool {
++        match self {
++            Self::Real(node) => node.serve_mcp_https(conn, remote, local),
++            #[cfg(any(test, feature = "test-support"))]
++            Self::Stub { .. } => false,
++            #[cfg(test)]
++            Self::Mock(node) => node.serve_mcp_https(conn, remote, local),
++        }
++    }
++
+     fn link_changed(&self) {
+         match self {
+             Self::Real(node) => node.link_changed(),
+@@ -247,6 +262,11 @@ impl Launch {
+         self.bridge.leave_run();
+     }
+ 
++    /// Mounts or removes this attempt's MCP HTTPS listener on port 443.
++    pub(super) fn set_mcp_https(&self, enabled: bool) {
++        self.bridge.attempt().conns.set_mcp_https(enabled);
++    }
++
+     pub(super) async fn control(
+         self: &Arc<Self>,
+         tasks: &Tasks,
+@@ -930,6 +950,10 @@ pub(super) mod tests {
+                 .is_some_and(|tx| tx.send((conn, remote, local)).is_ok())
+         }
+ 
++        fn serve_mcp_https(&self, _: i64, _: SocketAddr, _: SocketAddr) -> bool {
++            false
++        }
++
+         fn link_changed(&self) {
+             self.state.link_changes.fetch_add(1, Ordering::SeqCst);
+         }
+diff --git a/crates/mesh/src/service.rs b/crates/mesh/src/service.rs
+index a66892a9..30396768 100644
+--- a/crates/mesh/src/service.rs
++++ b/crates/mesh/src/service.rs
+@@ -3,7 +3,7 @@ use std::net::IpAddr;
+ #[cfg(test)]
+ use std::path::Path;
+ use std::pin::Pin;
+-use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+ use std::sync::{Arc, Mutex};
+ use std::time::Duration;
+ 
+@@ -88,6 +88,12 @@ struct Inner {
+     active: ArcSwap<TailnetSlot>,
+     changes: watch::Sender<u64>,
+     exit_node_mu: Arc<tokio::sync::Mutex<()>>,
++    /// Whether the host wants MCP over HTTPS, kept across attempts: a new attempt's
++    /// listener starts off and takes this when it is built, and its Go node's switch
++    /// starts off too, so the attempt is told again once it can be controlled.
++    mcp_https: AtomicBool,
++    /// Serializes that re-send against the host toggling the switch.
++    mcp_https_mu: tokio::sync::Mutex<()>,
+     receipts: DirReceipts,
+     #[cfg(any(test, feature = "test-support"))]
+     on_write_result: SharedWriteResultHook,
+@@ -203,6 +209,8 @@ impl Mesh {
+                 active: ArcSwap::from_pointee(active),
+                 changes,
+                 exit_node_mu: Arc::new(tokio::sync::Mutex::new(())),
++                mcp_https: AtomicBool::new(false),
++                mcp_https_mu: tokio::sync::Mutex::new(()),
+                 receipts,
+                 #[cfg(any(test, feature = "test-support"))]
+                 on_write_result: Arc::new(Mutex::new(None)),
+@@ -486,6 +494,9 @@ impl Mesh {
+             gen_env.env.clone(),
+             &self.tasks,
+         );
++        attempt
++            .conns
++            .set_mcp_https(self.inner.mcp_https.load(Ordering::SeqCst));
+         let start = SlotEvent::Start(StartRequest {
+             attempt: attempt.clone(),
+             gen_env: gen_env.clone(),
+@@ -514,6 +525,8 @@ impl Mesh {
+         let starter = self.starter.clone();
+         let receipts = self.inner.receipts.clone();
+         let canonical_dir = spec.canonical_dir().to_path_buf();
++        let slot = spec.slot().clone();
++        let generation = attempt.generation;
+         node_tasks.spawn(run_start(StartTask {
+             attempt,
+             spec,
+@@ -525,6 +538,12 @@ impl Mesh {
+             starter,
+             receipts,
+         }));
++        node_tasks.spawn(reapply_mcp_https(
++            self.inner.clone(),
++            self.tasks.clone(),
++            slot,
++            generation,
++        ));
+         Committed::Applied
+     }
+ 
+@@ -609,6 +628,32 @@ impl Mesh {
+     }
+ }
+ 
++/// Tells one attempt's Go node the host still wants MCP over HTTPS, once the node can
++/// be controlled. Runs on the attempt's tasks, so a stop ends the wait.
++async fn reapply_mcp_https(inner: Arc<Inner>, tasks: Tasks, slot: TailnetSlot, generation: u64) {
++    let launch = loop {
++        let rev = slot.view().rev;
++        if slot.view().generation > generation {
++            return;
++        }
++        if let Ok((cur, launch)) = slot.controllable()
++            && cur == generation
++        {
++            break launch;
++        }
++        let deadline = tokio::time::Instant::now() + START_TIMEOUT;
++        let _ = slot.wait_view_after(rev, deadline).await;
++    };
++    let _serial = inner.mcp_https_mu.lock().await;
++    if !inner.mcp_https.load(Ordering::SeqCst) {
++        return;
++    }
++    match launch.control(&tasks, crate::control::mcp_https(true)).await {
++        Ok(_) => launch.set_mcp_https(true),
++        Err(err) => tracing::warn!("[Tailscale] re-applying MCP HTTPS failed: {err}"),
++    }
++}
++
+ #[async_trait]
+ impl MeshControl for Mesh {
+     async fn status(&self) -> MeshStatus {
+@@ -688,6 +733,18 @@ impl MeshControl for Mesh {
+             .await?;
+         crate::control::ping_reply(&reply)
+     }
++
++    async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++        let _serial = self.inner.mcp_https_mu.lock().await;
++        self.inner.mcp_https.store(enabled, Ordering::SeqCst);
++        let slot = self.inner.active.load_full();
++        let (_, launch) = slot.controllable()?;
++        let reply = launch
++            .control(&self.tasks, crate::control::mcp_https(enabled))
++            .await?;
++        launch.set_mcp_https(enabled);
++        crate::control::mcp_https_reply(&reply)
++    }
+ }
+ 
+ #[cfg(test)]
+@@ -5681,4 +5738,104 @@ mod tests {
+         tracked.tracker.close();
+         tracked.tracker.wait().await;
+     }
++
++    fn mcp_recording_starter(ops: Arc<Mutex<Vec<String>>>) -> NodeStarter {
++        Arc::new(move |start, tasks, _cancel| {
++            let ops = ops.clone();
++            Box::pin(async move {
++                let (launch, bridge) = Launch::spawn_with(start, &tasks, |bridge| {
++                    let state = Arc::new(crate::launch::tests::MockState::default());
++                    let b = bridge.clone();
++                    *lock(&state.on_control) = Some(Box::new(move |id, req| {
++                        lock(&ops).push(req.to_string());
++                        b.control_reply(id, Ok(r#"{"enabled":true,"domains":[]}"#));
++                        true
++                    }));
++                    Ok(ManagedNode::Mock(crate::launch::tests::MockNode { state, rx_taken: false }))
++                })?;
++                bridge.event(Event::Netmap(r#"{"state":"Running","self":{"id":"s"}}"#));
++                Ok(launch)
++            })
++        })
++    }
++
++    async fn wait_controllable(mesh: &Arc<Mesh>) {
++        tokio::time::timeout(Duration::from_secs(2), async {
++            while mesh.inner.active.load().controllable().is_err() {
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .unwrap();
++    }
++
++    async fn wait_ops(ops: &Arc<Mutex<Vec<String>>>, count: usize) {
++        tokio::time::timeout(Duration::from_secs(2), async {
++            while lock(ops).len() < count {
++                tokio::task::yield_now().await;
++            }
++        })
++        .await
++        .unwrap();
++    }
++
++    #[tokio::test]
++    async fn a_restarted_node_is_told_mcp_https_is_on_again() {
++        let tracked = crate::testing::Tracked::new();
++        let ops = Arc::new(Mutex::new(Vec::<String>::new()));
++        let mesh = Mesh::with_starter(
++            test_platform(),
++            tracked.tasks.clone(),
++            mcp_recording_starter(ops.clone()),
++        );
++        assert!(mesh.set_mcp_https(true).await.is_err());
++
++        let spec = sample_spec(&mesh, true).await;
++        assert_eq!(
++            mesh.reconcile(ReconcileGoal::EnsureRunning(spec)).await,
++            ReconcileOutcome::Applied
++        );
++        wait_controllable(&mesh).await;
++        wait_ops(&ops, 1).await;
++        assert_eq!(*lock(&ops), [crate::control::mcp_https(true)]);
++
++        mesh.halt();
++        mesh.drained().await;
++        assert_eq!(
++            mesh.reconcile(ReconcileGoal::StartCurrent).await,
++            ReconcileOutcome::Applied
++        );
++        wait_controllable(&mesh).await;
++        wait_ops(&ops, 2).await;
++        assert_eq!(lock(&ops).len(), 2);
++        assert!(
++            lock(&ops)
++                .iter()
++                .all(|op| *op == crate::control::mcp_https(true))
++        );
++        mesh.stop().await;
++    }
++
++    #[tokio::test]
++    async fn a_node_started_with_mcp_https_off_is_not_told_to_turn_it_on() {
++        let tracked = crate::testing::Tracked::new();
++        let ops = Arc::new(Mutex::new(Vec::<String>::new()));
++        let mesh = Mesh::with_starter(
++            test_platform(),
++            tracked.tasks.clone(),
++            mcp_recording_starter(ops.clone()),
++        );
++        let spec = sample_spec(&mesh, true).await;
++        assert_eq!(
++            mesh.reconcile(ReconcileGoal::EnsureRunning(spec)).await,
++            ReconcileOutcome::Applied
++        );
++        wait_controllable(&mesh).await;
++        tokio::time::sleep(Duration::from_millis(50)).await;
++        assert!(lock(&ops).is_empty(), "ops: {:?}", lock(&ops));
++
++        mesh.set_mcp_https(true).await.unwrap();
++        assert_eq!(*lock(&ops), [crate::control::mcp_https(true)]);
++        mesh.stop().await;
++    }
+ }
+diff --git a/crates/mesh/src/via.rs b/crates/mesh/src/via.rs
+index 6585c8b9..930a8dc7 100644
+--- a/crates/mesh/src/via.rs
++++ b/crates/mesh/src/via.rs
+@@ -8,7 +8,7 @@
+ use std::collections::HashMap;
+ use std::future::Future;
+ use std::io;
+-use std::sync::atomic::{AtomicI64, Ordering};
++use std::sync::atomic::{AtomicBool, AtomicI64, Ordering};
+ use std::sync::{Arc, Mutex, Weak};
+ use std::time::Duration;
+ 
+@@ -24,6 +24,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
+ use tokio_util::sync::CancellationToken;
+ 
+ mod dial;
++mod mcp_https;
+ mod peerapi;
+ mod pipe;
+ 
+@@ -56,6 +57,10 @@ pub(crate) struct Via {
+     env: Arc<ArcSwap<DialEnv>>,
+     /// The tunnel on the node's addresses, once it has some.
+     tunnel: Mutex<Weak<Tunnel>>,
++    /// Whether peers may reach the host's MCP server over HTTPS on port 443.
++    mcp_https: AtomicBool,
++    /// Where that listener hangs, once a tunnel carries this node; see `via/mcp_https.rs`.
++    mcp: Mutex<mcp_https::McpHttps>,
+     tasks: Tasks,
+     pipes: Mutex<ViaPipes>,
+     stop: CancellationToken,
+@@ -87,6 +92,8 @@ impl Via {
+             proxy,
+             env,
+             tunnel: Mutex::new(Weak::new()),
++            mcp_https: AtomicBool::new(false),
++            mcp: Mutex::new(mcp_https::McpHttps::default()),
+             stop: tasks.child_token(),
+             tasks,
+             pipes: Mutex::new(ViaPipes {
+@@ -126,6 +133,7 @@ impl Via {
+     /// Idempotent and must be called off current/slot locks.
+     pub(crate) fn seal(&self) {
+         lock(&self.pipes).sealed = true;
++        self.unmount_mcp_https();
+     }
+ 
+     fn pipe(&self, conn: i64) -> Option<Arc<Pipe>> {
+diff --git a/crates/mesh/src/via/mcp_https.rs b/crates/mesh/src/via/mcp_https.rs
+new file mode 100644
+index 00000000..1d2079f2
+--- /dev/null
++++ b/crates/mesh/src/via/mcp_https.rs
+@@ -0,0 +1,154 @@
++//! The HTTPS port peers reach the host's MCP server on. The stack's listener outranks its
++//! admitted port table, so it hangs only while the switch is on.
++
++use std::sync::atomic::Ordering;
++use std::sync::{Arc, Weak};
++
++use concord_common::sync::lock;
++use concord_proxy::stack::{NetStream, Stack};
++use concord_tsnet::Conns;
++use tokio_util::sync::CancellationToken;
++
++use super::{Pipe, STREAM_SLOTS, Via, pump_stream};
++use crate::attempt::NodeSlot;
++use crate::launch::NodeOps;
++use crate::tunnel::Tunnel;
++
++const MCP_HTTPS_PORT: u16 = 443;
++
++#[derive(Default)]
++pub(super) struct McpHttps {
++    stack: Weak<Stack>,
++    node: Weak<NodeSlot>,
++    listener: Option<(Weak<Stack>, CancellationToken)>,
++}
++
++impl Via {
++    /// Turns the HTTPS port on or off, mounting it on the tunnel carrying the node now.
++    pub(crate) fn set_mcp_https(self: &Arc<Self>, enabled: bool) {
++        self.mcp_https.store(enabled, Ordering::SeqCst);
++        if enabled {
++            self.mount_mcp_https();
++        } else {
++            self.unmount_mcp_https();
++        }
++    }
++
++    /// Moves the listener onto the tunnel carrying the node now, while the switch is on.
++    pub(crate) fn carry_mcp_on(self: &Arc<Self>, tunnel: &Arc<Tunnel>, node: &Arc<NodeSlot>) {
++        self.carry_mcp_on_stack(&tunnel.stack, node);
++    }
++
++    fn carry_mcp_on_stack(self: &Arc<Self>, stack: &Arc<Stack>, node: &Arc<NodeSlot>) {
++        {
++            let mut mcp = lock(&self.mcp);
++            mcp.stack = Arc::downgrade(stack);
++            mcp.node = Arc::downgrade(node);
++        }
++        if self.mcp_https.load(Ordering::SeqCst) {
++            self.mount_mcp_https();
++        }
++    }
++
++    fn mount_mcp_https(self: &Arc<Self>) {
++        let mut mcp = lock(&self.mcp);
++        let (Some(stack), Some(node)) = (mcp.stack.upgrade(), mcp.node.upgrade()) else {
++            return;
++        };
++        if let Some((mounted, _)) = &mcp.listener {
++            if Weak::ptr_eq(mounted, &mcp.stack) {
++                return;
++            }
++            Self::take_listener(&mut mcp);
++        }
++        let mut peers = stack.listen_tcp(MCP_HTTPS_PORT);
++        let stop = self.stop.child_token();
++        mcp.listener = Some((Arc::downgrade(&stack), stop.clone()));
++        drop(mcp);
++        let via = self.clone();
++        self.tasks.spawn(async move {
++            while let Some(Some(peer)) = stop.run_until_cancelled(peers.recv()).await {
++                via.serve_mcp_https(&node, peer);
++            }
++        });
++    }
++
++    pub(super) fn unmount_mcp_https(&self) {
++        Self::take_listener(&mut lock(&self.mcp));
++    }
++
++    fn take_listener(mcp: &mut McpHttps) {
++        if let Some((stack, stop)) = mcp.listener.take() {
++            stop.cancel();
++            if let Some(stack) = stack.upgrade() {
++                stack.unlisten_tcp(MCP_HTTPS_PORT);
++            }
++        }
++    }
++
++    fn serve_mcp_https(&self, node: &NodeSlot, peer: NetStream) {
++        let (remote, local) = (peer.peer_addr(), peer.local_addr());
++        let pipe = Arc::new(Pipe::new(false, STREAM_SLOTS, self.stop.child_token()));
++        pipe.opened();
++        let pumping = |pipe: Arc<Pipe>| async move { pump_stream(&pipe, Box::new(peer)).await };
++        if let Some(conn) = self.register(pipe, pumping)
++            && !matches!(
++                node.with(|node| node.serve_mcp_https(conn, remote, local)),
++                Ok(true)
++            )
++        {
++            self.close(conn);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use std::net::IpAddr;
++
++    use arc_swap::ArcSwap;
++    use concord_proxy::stack::StackConfig;
++
++    use super::*;
++    use crate::launch::ManagedNode;
++    use crate::test_node::TestNode;
++    use crate::testing::{Tracked, test_env};
++
++    #[tokio::test]
++    async fn the_listener_hangs_only_while_the_switch_is_on() {
++        let tracked = Tracked::new();
++        let env = Arc::new(ArcSwap::from_pointee(test_env()));
++        let via = Arc::new(Via::new("ts".into(), None, env, tracked.tasks.clone()));
++        let wired = Stack::start_within(
++            &StackConfig {
++                addrs: vec![IpAddr::from([100, 64, 0, 2])],
++                mtu: 1280,
++                gso: false,
++            },
++            None,
++            &tracked.tasks,
++        );
++        let node = NodeSlot::new_for_test(ManagedNode::Test(TestNode::idle()));
++
++        // On before any tunnel carries the node: nothing hangs yet.
++        via.set_mcp_https(true);
++        assert!(!wired.stack.unlisten_tcp(MCP_HTTPS_PORT));
++
++        // The tunnel arriving mounts it; unlisten probes that it hung.
++        via.carry_mcp_on_stack(&wired.stack, &node);
++        assert!(wired.stack.unlisten_tcp(MCP_HTTPS_PORT));
++        via.unmount_mcp_https();
++        via.carry_mcp_on_stack(&wired.stack, &node);
++
++        via.set_mcp_https(false);
++        assert!(!wired.stack.unlisten_tcp(MCP_HTTPS_PORT));
++
++        // Off, a later tunnel does not remount it.
++        via.carry_mcp_on_stack(&wired.stack, &node);
++        assert!(!wired.stack.unlisten_tcp(MCP_HTTPS_PORT));
++        via.set_mcp_https(true);
++        assert!(wired.stack.unlisten_tcp(MCP_HTTPS_PORT));
++        via.set_mcp_https(false);
++        via.close_all();
++    }
++}
+diff --git a/crates/mesh/src/via/peerapi.rs b/crates/mesh/src/via/peerapi.rs
+index 2c69587e..5b8f33ad 100644
+--- a/crates/mesh/src/via/peerapi.rs
++++ b/crates/mesh/src/via/peerapi.rs
+@@ -16,6 +16,7 @@ impl Via {
+     /// to its `PeerAPI` there.
+     pub(crate) fn carry_on(self: &Arc<Self>, tunnel: &Arc<Tunnel>, node: &Arc<NodeSlot>) {
+         *lock(&self.tunnel) = Arc::downgrade(tunnel);
++        self.carry_mcp_on(tunnel, node);
+         let mut peers = tunnel.stack.listen_tcp(PEERAPI_PORT);
+         let (via, node) = (self.clone(), node.clone());
+         let stop = self.stop.clone();
+diff --git a/crates/proto/src/registry.rs b/crates/proto/src/registry.rs
+index b3bd3269..74a7ed27 100644
+--- a/crates/proto/src/registry.rs
++++ b/crates/proto/src/registry.rs
+@@ -198,6 +198,7 @@ macro_rules! with_methods {
+             { kind: unary, fun: mesh_logout, name: "mesh.logout", exec: Serial, params: $crate::types::MeshParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: mesh_login, name: "mesh.login", exec: Serial, params: $crate::types::MeshParams, result: $crate::types::Empty, event: (), policy: None, cap: None }
+             { kind: unary, fun: mesh_ping, name: "mesh.ping", exec: Concurrent, params: $crate::types::MeshPingParams, result: $crate::types::MeshPingResult, event: (), policy: None, cap: None }
++            { kind: unary, fun: mesh_mcp_https, name: "mesh.mcpHttps", exec: Serial, params: $crate::types::MeshMcpHttpsParams, result: $crate::types::MeshMcpHttpsResult, event: (), policy: None, cap: None }
+ 
+             { kind: unary, fun: probe_outbound_ip, name: "probe.outboundIp", exec: Concurrent, params: $crate::types::OutboundIpParams, result: $crate::types::OutboundIp, event: (), policy: None, cap: None }
+             { kind: unary, fun: probe_services, name: "probe.services", exec: Concurrent, params: $crate::types::ServicesParams, result: $crate::types::ServiceList, event: (), policy: None, cap: None }
+diff --git a/crates/proto/src/types/mesh.rs b/crates/proto/src/types/mesh.rs
+index 47adb3d9..a8ae6670 100644
+--- a/crates/proto/src/types/mesh.rs
++++ b/crates/proto/src/types/mesh.rs
+@@ -113,6 +113,18 @@ dto! {
+         pub timeout_ms: u32,
+     }
+ 
++    /// Lets peers reach the host's MCP server over HTTPS, or stops them.
++    pub struct MeshMcpHttpsParams {
++        pub network: MeshNetwork,
++        pub enabled: bool,
++    }
++
++    pub struct MeshMcpHttpsResult {
++        pub enabled: bool,
++        /// The names the node can present a certificate for; empty until it has one.
++        pub domains: Vec<String>,
++    }
++
+     pub struct MeshPingResult {
+         pub latency_us: u64,
+         pub path: MeshPath,
+diff --git a/crates/proxy/src/stack.rs b/crates/proxy/src/stack.rs
+index c46c7458..f871b0b6 100644
+--- a/crates/proxy/src/stack.rs
++++ b/crates/proxy/src/stack.rs
+@@ -515,6 +515,12 @@ impl Stack {
+         streams
+     }
+ 
++    /// Takes `port`'s listener away, so later connections fall to the admitted port table
++    /// again; true when one was there. Connections it already accepted are untouched.
++    pub fn unlisten_tcp(&self, port: u16) -> bool {
++        lock(&self.inner).listeners.remove(&port).is_some()
++    }
++
+     pub fn bind_udp(self: &Arc<Self>) -> io::Result<UdpPort> {
+         let mut inner = lock(&self.inner);
+         inner.live()?;
+diff --git a/crates/proxy/src/stack/tests.rs b/crates/proxy/src/stack/tests.rs
+index 4573d470..a9060a02 100644
+--- a/crates/proxy/src/stack/tests.rs
++++ b/crates/proxy/src/stack/tests.rs
+@@ -191,6 +191,27 @@ async fn a_stopped_stack_binds_no_udp_port() {
+     assert_eq!(err.kind(), io::ErrorKind::BrokenPipe);
+ }
+ 
++#[tokio::test]
++async fn unlistening_hands_the_port_back() {
++    let wired = unwired();
++    assert!(!wired.stack.unlisten_tcp(443), "nothing listened yet");
++    let mut accepted = wired.stack.listen_tcp(443);
++    assert!(wired.stack.unlisten_tcp(443));
++    assert!(!wired.stack.unlisten_tcp(443), "already taken away");
++    assert!(
++        matches!(
++            tokio::time::timeout(Duration::from_secs(5), accepted.recv()).await,
++            Ok(None)
++        ),
++        "the removed listener ends"
++    );
++    let mut again = wired.stack.listen_tcp(443);
++    assert!(
++        matches!(again.try_recv(), Err(mpsc::error::TryRecvError::Empty)),
++        "the port can be listened on again"
++    );
++}
++
+ #[tokio::test]
+ async fn a_listener_opened_on_a_stopped_stack_is_already_over() {
+     let wired = unwired();
+diff --git a/crates/tsnet/go/build_test.go b/crates/tsnet/go/build_test.go
+index 77f0a9fe..0875a431 100644
+--- a/crates/tsnet/go/build_test.go
++++ b/crates/tsnet/go/build_test.go
+@@ -17,10 +17,10 @@ import (
+ // Tailscale links a feature unless a tag omits it, so an upgrade links whatever it adds or
+ // stops gating: log upload and the system proxy among them.
+ func TestTheBuildLinksOnlyTheTailscaleFeaturesThisLibraryChose(t *testing.T) {
+-	enabled := strings.Fields(`BakedRoots C2N Conn25 DNS Health IPNBus NATTraversal OAuthKey
++	enabled := strings.Fields(`ACME BakedRoots C2N Conn25 DNS Health IPNBus NATTraversal OAuthKey
+ 		PeerAPIClient PeerAPIServer PortMapper RouteCheck Serve TailnetLock UDPTransport
+ 		UseExitNode UseRoutes`)
+-	packages := strings.Fields(`c2n condlite/expvar oauthkey portmapper`)
++	packages := strings.Fields(`acme c2n condlite/expvar oauthkey portmapper`)
+ 	raw, err := os.ReadFile("omit-tags.txt")
+ 	if err != nil {
+ 		t.Fatal(err)
+diff --git a/crates/tsnet/go/control.go b/crates/tsnet/go/control.go
+index 51cc1f4a..946e588e 100644
+--- a/crates/tsnet/go/control.go
++++ b/crates/tsnet/go/control.go
+@@ -23,12 +23,13 @@ import (
+ 
+ // controlRequest is one thing Concord asks of a running node. Op is "set_exit_node" (ExitNode:
+ // an IP, a name, "auto:any", or empty for none), "logout", "login" (asks for a new login
+-// link, which arrives as a CTS_EVENT_LOGIN), "ping" (Addr: a peer's Tailscale IP) or
+-// "traffic".
++// link, which arrives as a CTS_EVENT_LOGIN), "ping" (Addr: a peer's Tailscale IP),
++// "traffic", or "mcp_https" (Enabled: peers may reach the host's MCP server over HTTPS).
+ type controlRequest struct {
+ 	Op        string `json:"op"`
+ 	ExitNode  string `json:"exit_node"`
+ 	Addr      string `json:"addr"`
++	Enabled   bool   `json:"enabled"`
+ 	TimeoutMS int64  `json:"timeout_ms"`
+ }
+ 
+@@ -124,6 +125,8 @@ func (n *node) request(raw []byte) (_ []byte, err error) {
+ 		return n.ping(ctx, req.Addr)
+ 	case "traffic":
+ 		return n.traffic(ctx)
++	case "mcp_https":
++		return n.setMCPHTTPS(req.Enabled)
+ 	}
+ 	return nil, errors.New("unknown control request " + req.Op)
+ }
+diff --git a/crates/tsnet/go/cts.h b/crates/tsnet/go/cts.h
+index d7173134..a014edc4 100644
+--- a/crates/tsnet/go/cts.h
++++ b/crates/tsnet/go/cts.h
+@@ -209,7 +209,10 @@ typedef struct cts_callbacks {
+    "ip:port" ends; the node owns the conn from a 0, and -1 leaves it with the caller),
+    cts_conn_ready (a conn of conn_open's or cts_serve_peerapi's can go on in the CTS_IO_*
+    directions given; any thread may call it, at any time), cts_link_changed and cts_stop.
+-   Optional cts_runtime_bytes reports Go memory less released heap, or -1 if unavailable. */
++   Optional cts_serve_mcp_https is cts_serve_peerapi's shape for a stream a peer opened to
++   port 443, which the node serves as HTTPS to the host's MCP server while the mcp_https
++   control request has it on; a library without it simply cannot. Optional cts_runtime_bytes
++   reports Go memory less released heap, or -1 if unavailable. */
+ 
+ static inline void cts_call_readable(const cts_callbacks *cb) { cb->readable(cb->user); }
+ 
+diff --git a/crates/tsnet/go/main.go b/crates/tsnet/go/main.go
+index a0ba02f6..389b938b 100644
+--- a/crates/tsnet/go/main.go
++++ b/crates/tsnet/go/main.go
+@@ -87,6 +87,8 @@ type node struct {
+ 	authKey string
+ 	// signingIn is set while the backend asks to log in without that key.
+ 	signingIn atomic.Bool
++	// mcpHTTPS lets peers reach the host's MCP server over HTTPS on port 443; see mcp_https.go.
++	mcpHTTPS atomic.Bool
+ }
+ 
+ var (
+diff --git a/crates/tsnet/go/mcp_https.go b/crates/tsnet/go/mcp_https.go
+new file mode 100644
+index 00000000..e9d47d49
+--- /dev/null
++++ b/crates/tsnet/go/mcp_https.go
+@@ -0,0 +1,115 @@
++package main
++
++/*
++#include "cts.h"
++*/
++import "C"
++
++import (
++	"context"
++	"crypto/tls"
++	"encoding/json"
++	"io"
++	"net"
++	"net/netip"
++	"sync"
++	"time"
++)
++
++// The host's MCP server, on this device's loopback. The target is fixed here, never taken
++// from the peer or the control request, so the HTTPS port cannot forward anywhere else.
++const mcpHTTPSUpstream = "127.0.0.1:28767"
++
++// How long a peer may take to finish the TLS handshake and reach the MCP server.
++const mcpHTTPSHandshakeTimeout = 30 * time.Second
++
++type mcpHTTPSReply struct {
++	Enabled bool     `json:"enabled"`
++	Domains []string `json:"domains"`
++}
++
++// setMCPHTTPS records the switch and answers with the names the node can present a
++// certificate for, which is where a peer reaches it: https://<domain>/mcp.
++func (n *node) setMCPHTTPS(enabled bool) ([]byte, error) {
++	n.mcpHTTPS.Store(enabled)
++	domains := []string{}
++	if n.server != nil {
++		if got := n.server.CertDomains(); got != nil {
++			domains = got
++		}
++	}
++	return json.Marshal(mcpHTTPSReply{Enabled: enabled, Domains: domains})
++}
++
++// cts_serve_mcp_https hands the node a stream a peer opened to port 443, as cts_serve_peerapi
++// does for the PeerAPI. It returns -1, leaving the conn with the caller, while the switch is
++// off or the node is gone; from a 0 the node owns the conn.
++//
++//export cts_serve_mcp_https
++func cts_serve_mcp_https(h C.int64_t, conn C.int64_t, remote *C.char, remoteLen C.size_t, local *C.char, localLen C.size_t) C.int32_t {
++	from, fromErr := netip.ParseAddrPort(C.GoStringN(remote, C.int(remoteLen)))
++	_, toErr := netip.ParseAddrPort(C.GoStringN(local, C.int(localLen)))
++	n := lookup(h)
++	// The switch only turns on through a control request, which waits for the node to start,
++	// so seeing it on also says the node started.
++	if fromErr != nil || toErr != nil || n == nil || !n.mcpHTTPS.Load() || !n.gate.enter() {
++		return -1
++	}
++	go func() {
++		defer n.gate.leave()
++		c := &viaConn{viaEnd: n.via.newEnd(conn), remote: viaAddr{"tcp", from.String()}}
++		<-n.startDone
++		if !n.started || !n.mcpHTTPS.Load() {
++			c.Close()
++			return
++		}
++		n.serveMCPHTTPS(c)
++	}()
++	return 0
++}
++
++// serveMCPHTTPS ends TLS with a certificate for the node's own name and carries the stream
++// to the host's MCP server on loopback.
++func (n *node) serveMCPHTTPS(c net.Conn) {
++	defer c.Close()
++	lc, err := n.server.LocalClient()
++	if err != nil {
++		return
++	}
++	ctx, cancel := context.WithTimeout(n.ctx, mcpHTTPSHandshakeTimeout)
++	defer cancel()
++	secure := tls.Server(c, &tls.Config{
++		GetCertificate: lc.GetCertificate,
++		MinVersion:     tls.VersionTLS12,
++	})
++	if err := secure.HandshakeContext(ctx); err != nil {
++		return
++	}
++	defer secure.Close()
++	dialer := net.Dialer{Control: n.control(false)}
++	upstream, err := dialer.DialContext(ctx, "tcp", mcpHTTPSUpstream)
++	if err != nil {
++		return
++	}
++	defer upstream.Close()
++	var once sync.Once
++	closeBoth := func() {
++		once.Do(func() {
++			secure.Close()
++			upstream.Close()
++		})
++	}
++	done := make(chan struct{}, 2)
++	go func() {
++		io.Copy(upstream, secure)
++		closeBoth()
++		done <- struct{}{}
++	}()
++	go func() {
++		io.Copy(secure, upstream)
++		closeBoth()
++		done <- struct{}{}
++	}()
++	<-done
++	<-done
++}
+diff --git a/crates/tsnet/go/mcp_https_test.go b/crates/tsnet/go/mcp_https_test.go
+new file mode 100644
+index 00000000..cae6dcf4
+--- /dev/null
++++ b/crates/tsnet/go/mcp_https_test.go
+@@ -0,0 +1,56 @@
++//go:build ctstest
++
++package main
++
++/*
++#include "cts.h"
++*/
++import "C"
++
++import (
++	"context"
++	"testing"
++)
++
++func TestMCPHTTPSControlSwitchAnswersWithDomains(t *testing.T) {
++	ctx, cancel := context.WithCancel(context.Background())
++	defer cancel()
++	n := &node{ctx: ctx, cancel: cancel, startDone: make(chan struct{}), started: true}
++	close(n.startDone)
++
++	got, err := n.request([]byte(`{"op":"mcp_https","enabled":true}`))
++	if err != nil || string(got) != `{"enabled":true,"domains":[]}` {
++		t.Fatalf("mcp_https on = %s, %v", got, err)
++	}
++	if !n.mcpHTTPS.Load() {
++		t.Fatal("the switch did not turn on")
++	}
++	got, err = n.request([]byte(`{"op":"mcp_https","enabled":false}`))
++	if err != nil || string(got) != `{"enabled":false,"domains":[]}` {
++		t.Fatalf("mcp_https off = %s, %v", got, err)
++	}
++	if n.mcpHTTPS.Load() {
++		t.Fatal("the switch did not turn off")
++	}
++}
++
++func TestMCPHTTPSRefusesAConnectionWhileOff(t *testing.T) {
++	g := newGate()
++	n := &node{gate: g, startDone: make(chan struct{}), started: true}
++	close(n.startDone)
++	h := nextID.Add(1)
++	nodesMu.Lock()
++	nodes[h] = n
++	nodesMu.Unlock()
++	defer func() {
++		nodesMu.Lock()
++		delete(nodes, h)
++		nodesMu.Unlock()
++	}()
++
++	remote, remoteLen := cstr("100.64.0.9:50000")
++	local, localLen := cstr("100.64.0.2:443")
++	if got := cts_serve_mcp_https(C.int64_t(h), 7, remote, remoteLen, local, localLen); got != -1 {
++		t.Fatalf("a connection was taken while the switch is off: %d", got)
++	}
++}
+diff --git a/crates/tsnet/go/omit-tags.txt b/crates/tsnet/go/omit-tags.txt
+index fc94b519..ba68185d 100644
+--- a/crates/tsnet/go/omit-tags.txt
++++ b/crates/tsnet/go/omit-tags.txt
+@@ -1,4 +1,3 @@
+-ts_omit_acme
+ ts_omit_drive
+ ts_omit_aws
+ ts_omit_kube
+diff --git a/crates/tsnet/src/lib.rs b/crates/tsnet/src/lib.rs
+index 9536b5c6..0901ffc2 100644
+--- a/crates/tsnet/src/lib.rs
++++ b/crates/tsnet/src/lib.rs
+@@ -115,6 +115,7 @@ pub struct Library {
+     query_dns: QueryFn,
+     control: ControlFn,
+     serve_peerapi: PeerApiFn,
++    serve_mcp_https: Option<PeerApiFn>,
+     link_changed: LinkFn,
+     stop: StopFn,
+     conn_ready: ReadyFn,
+@@ -271,6 +272,9 @@ impl Library {
+                 query_dns: std::mem::transmute::<*const c_void, QueryFn>(query_ptr),
+                 control: std::mem::transmute::<*const c_void, ControlFn>(control_ptr),
+                 serve_peerapi: std::mem::transmute::<*const c_void, PeerApiFn>(peerapi_ptr),
++                serve_mcp_https: get_ptr("cts_serve_mcp_https")
++                    .ok()
++                    .map(|ptr| std::mem::transmute::<*const c_void, PeerApiFn>(ptr)),
+                 link_changed: std::mem::transmute::<*const c_void, LinkFn>(link_ptr),
+                 stop: std::mem::transmute::<*const c_void, StopFn>(stop_ptr),
+                 conn_ready: std::mem::transmute::<*const c_void, ReadyFn>(ready_ptr),
+@@ -494,6 +498,26 @@ impl Node {
+         }
+     }
+ 
++    /// Hands the node a peer's stream to port 443, to serve as HTTPS to the host's MCP
++    /// server; the node owns it on true, and an older library always answers false.
++    pub fn serve_mcp_https(&self, conn: i64, remote: SocketAddr, local: SocketAddr) -> bool {
++        let Some(serve) = self.lib.serve_mcp_https else {
++            return false;
++        };
++        let (remote, local) = (remote.to_string(), local.to_string());
++        // SAFETY: Go copies both addresses before it returns.
++        unsafe {
++            serve(
++                self.handle,
++                conn,
++                remote.as_ptr().cast(),
++                remote.len(),
++                local.as_ptr().cast(),
++                local.len(),
++            ) == 0
++        }
++    }
++
+     /// The device's network changed under the node; it reopens its sockets and finds its paths
+     /// again, in the background.
+     pub fn link_changed(&self) {
+@@ -1139,10 +1163,11 @@ mod tests {
+                 cause: "unexpected symbol".to_string(),
+             }),
+         });
++        let bound = res.expect("current ABI library without runtime stats should bind");
++        assert!(bound.runtime_bytes.is_none());
+         assert!(
+-            res.expect("current ABI library without runtime stats should bind")
+-                .runtime_bytes
+-                .is_none()
++            bound.serve_mcp_https.is_none(),
++            "a library without MCP HTTPS still binds, with the feature unavailable"
+         );
+     }
+ 
+diff --git a/schema/api.json b/schema/api.json
+index 9b6f952e..faafb75c 100644
+--- a/schema/api.json
++++ b/schema/api.json
+@@ -795,6 +795,17 @@
+         "$ref": "#/$defs/MeshPingResult"
+       }
+     },
++    {
++      "name": "mesh.mcpHttps",
++      "kind": "unary",
++      "exec": "serial",
++      "params": {
++        "$ref": "#/$defs/MeshMcpHttpsParams"
++      },
++      "result": {
++        "$ref": "#/$defs/MeshMcpHttpsResult"
++      }
++    },
+     {
+       "name": "probe.outboundIp",
+       "kind": "unary",
+@@ -6074,6 +6085,41 @@
+       ],
+       "description": "How a ping reached its peer."
+     },
++    "MeshMcpHttpsParams": {
++      "type": "object",
++      "properties": {
++        "network": {
++          "$ref": "#/$defs/MeshNetwork"
++        },
++        "enabled": {
++          "type": "boolean"
++        }
++      },
++      "required": [
++        "network",
++        "enabled"
++      ],
++      "description": "Lets peers reach the host's MCP server over HTTPS, or stops them."
++    },
++    "MeshMcpHttpsResult": {
++      "type": "object",
++      "properties": {
++        "enabled": {
++          "type": "boolean"
++        },
++        "domains": {
++          "type": "array",
++          "items": {
++            "type": "string"
++          },
++          "description": "The names the node can present a certificate for; empty until it has one."
++        }
++      },
++      "required": [
++        "enabled",
++        "domains"
++      ]
++    },
+     "OutboundIpParams": {
+       "type": "object",
+       "properties": {
