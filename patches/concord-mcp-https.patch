@@ -819,10 +819,10 @@ index a0ba02f6..389b938b 100644
  var (
 diff --git a/crates/tsnet/go/mcp_https.go b/crates/tsnet/go/mcp_https.go
 new file mode 100644
-index 00000000..e9d47d49
+index 00000000..a9f33cee
 --- /dev/null
 +++ b/crates/tsnet/go/mcp_https.go
-@@ -0,0 +1,115 @@
+@@ -0,0 +1,159 @@
 +package main
 +
 +/*
@@ -834,6 +834,7 @@ index 00000000..e9d47d49
 +	"context"
 +	"crypto/tls"
 +	"encoding/json"
++	"fmt"
 +	"io"
 +	"net"
 +	"net/netip"
@@ -845,8 +846,13 @@ index 00000000..e9d47d49
 +// from the peer or the control request, so the HTTPS port cannot forward anywhere else.
 +const mcpHTTPSUpstream = "127.0.0.1:28767"
 +
-+// How long a peer may take to finish the TLS handshake and reach the MCP server.
-+const mcpHTTPSHandshakeTimeout = 30 * time.Second
++// How long a peer may take to finish the TLS handshake and reach the MCP server. The
++// first handshake may wait on a certificate being issued, which takes longer than an
++// ordinary handshake, so this is generous.
++const mcpHTTPSHandshakeTimeout = 90 * time.Second
++
++// How long prefetching the certificate when the switch turns on may take.
++const mcpHTTPSPrefetchTimeout = 3 * time.Minute
 +
 +type mcpHTTPSReply struct {
 +	Enabled bool     `json:"enabled"`
@@ -863,7 +869,35 @@ index 00000000..e9d47d49
 +			domains = got
 +		}
 +	}
++	if enabled && len(domains) > 0 {
++		// Fetch the certificate now, in the background, so the first peer does not
++		// wait on issuance inside its handshake.
++		go n.prefetchMCPHTTPSCert(domains)
++	}
 +	return json.Marshal(mcpHTTPSReply{Enabled: enabled, Domains: domains})
++}
++
++func (n *node) logMCPHTTPS(format string, args ...any) {
++	n.emit(C.CTS_EVENT_LOG, "mcp https: "+fmt.Sprintf(format, args...))
++}
++
++// prefetchMCPHTTPSCert asks for the certificate of each domain the node can present,
++// which starts issuance if none is cached yet, and logs the outcome.
++func (n *node) prefetchMCPHTTPSCert(domains []string) {
++	lc, err := n.server.LocalClient()
++	if err != nil {
++		n.logMCPHTTPS("prefetching the certificate failed: local client: %v", err)
++		return
++	}
++	ctx, cancel := context.WithTimeout(n.ctx, mcpHTTPSPrefetchTimeout)
++	defer cancel()
++	for _, domain := range domains {
++		if _, _, err := lc.CertPair(ctx, domain); err != nil {
++			n.logMCPHTTPS("prefetching the certificate for %s failed: %v", domain, err)
++		} else {
++			n.logMCPHTTPS("certificate for %s is ready", domain)
++		}
++	}
 +}
 +
 +// cts_serve_mcp_https hands the node a stream a peer opened to port 443, as cts_serve_peerapi
@@ -885,6 +919,7 @@ index 00000000..e9d47d49
 +		c := &viaConn{viaEnd: n.via.newEnd(conn), remote: viaAddr{"tcp", from.String()}}
 +		<-n.startDone
 +		if !n.started || !n.mcpHTTPS.Load() {
++			n.logMCPHTTPS("dropping a peer: the node is not started or the switch is off")
 +			c.Close()
 +			return
 +		}
@@ -899,21 +934,30 @@ index 00000000..e9d47d49
 +	defer c.Close()
 +	lc, err := n.server.LocalClient()
 +	if err != nil {
++		n.logMCPHTTPS("serving a peer failed: local client: %v", err)
 +		return
 +	}
 +	ctx, cancel := context.WithTimeout(n.ctx, mcpHTTPSHandshakeTimeout)
 +	defer cancel()
 +	secure := tls.Server(c, &tls.Config{
-+		GetCertificate: lc.GetCertificate,
-+		MinVersion:     tls.VersionTLS12,
++		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
++			cert, err := lc.GetCertificate(hello)
++			if err != nil {
++				n.logMCPHTTPS("getting the certificate for %q failed: %v", hello.ServerName, err)
++			}
++			return cert, err
++		},
++		MinVersion: tls.VersionTLS12,
 +	})
 +	if err := secure.HandshakeContext(ctx); err != nil {
++		n.logMCPHTTPS("the TLS handshake failed: %v", err)
 +		return
 +	}
 +	defer secure.Close()
 +	dialer := net.Dialer{Control: n.control(false)}
 +	upstream, err := dialer.DialContext(ctx, "tcp", mcpHTTPSUpstream)
 +	if err != nil {
++		n.logMCPHTTPS("reaching the MCP server at %s failed: %v", mcpHTTPSUpstream, err)
 +		return
 +	}
 +	defer upstream.Close()
