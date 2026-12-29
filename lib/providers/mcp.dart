@@ -22,6 +22,11 @@ class McpService {
   static MeshMcpHttps? _https;
   static String? _httpsError;
 
+  /// Fires when the MCP switch changes, so the log feed can follow it:
+  /// get_logs must see kernel logs while MCP is on, even when the
+  /// log-capture setting is off.
+  static final changes = StreamController<void>.broadcast();
+
   static bool get isRunning => _server?.isRunning ?? false;
   static MeshMcpHttps? get https => _https;
   static String? get httpsError => _httpsError;
@@ -43,6 +48,7 @@ class McpService {
 
   static Future<String?> sync(ProviderContainer container) async {
     await ModStore.ensureLoaded();
+    changes.add(null);
     if (!ModStore.mcpEnabled) {
       await _server?.stop();
       _server = null;
@@ -136,7 +142,7 @@ class _McpBackend implements McpBackend {
         'get_node' => await _getNode(arguments),
         'test_group_delay' => await _testGroupDelay(arguments),
         'get_dns' => _getDns(),
-        'get_tailscale' => _getTailscale(),
+        'get_tailscale' => await _getTailscale(),
         _ => throw McpToolError('unknown tool: $name'),
       };
     } on RuleKitError catch (e) {
@@ -789,7 +795,10 @@ class _McpBackend implements McpBackend {
     'tx': peer.tx,
   };
 
-  Map<String, Object?> _getTailscale() {
+  Future<Map<String, Object?>> _getTailscale() async {
+    // Ask the kernel again so the certificate state is current, not the
+    // snapshot from when the switch last changed.
+    await McpService._syncHttps(_container);
     final setting = _container.read(tailscaleSettingProvider);
     final status = _container.read(tailnetStatusProvider).current;
     return {
@@ -800,6 +809,8 @@ class _McpBackend implements McpBackend {
       'mcpHttps': {
         'enabled': McpService.https?.enabled ?? false,
         'domains': McpService.https?.domains ?? const <String>[],
+        'certState': McpService.https?.certState ?? '',
+        'certError': McpService.https?.certError ?? '',
         'error': McpService.httpsError,
       },
       'state': status?.state.name,

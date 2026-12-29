@@ -176,12 +176,21 @@ class MeshStatus {
 class MeshMcpHttps {
   final bool enabled;
   final List<String> domains;
+  final String certState;
+  final String certError;
 
-  const MeshMcpHttps({this.enabled = false, this.domains = const []});
+  const MeshMcpHttps({
+    this.enabled = false,
+    this.domains = const [],
+    this.certState = '',
+    this.certError = '',
+  });
 
   factory MeshMcpHttps.fromJson(JsonMap json) => MeshMcpHttps(
     enabled: json['enabled'] as bool? ?? false,
     domains: _strings(json['domains']),
+    certState: json['certState'] as String? ?? '',
+    certError: json['certError'] as String? ?? '',
   );
 
   String get url =>

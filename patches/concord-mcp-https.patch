@@ -11,10 +11,10 @@ index 37e1ce29..baf75de6 100644
  | `proxy::server::shadowquic::forwarder::MAX_DCID_LEN`, `proxy::server::shadowquic::forwarder::MIN_DCID_LEN`, `proxy::server::shadowquic::forwarder::MIN_QUIC_INITIAL_LEN`, `proxy::server::shadowquic::forwarder::QUIC_V1_BYTES` | RFC 9000 §7.2 / §17.2 Initial DCID 8..=20 bytes; RFC 9000 §14.1 minimum 1200-byte Initial datagram; RFC 9000 §15 QUIC v1 version bytes `[0, 0, 0, 1]` |
  | `platform::mem::process_memory_footprint::REV1_COUNT`, `platform::mem::process_memory_footprint::TASK_VM_INFO` | Apple `<mach/task_info.h>` `TASK_VM_INFO = 22` and `TASK_VM_INFO_REV1_COUNT` (`size_of::<TaskVmInfoRev1>() / size_of::<u32>()`, `sing` `v0.9.7` `common/memory/memory_darwin.go:40-46`) |
 diff --git a/crates/api/src/control/mesh.rs b/crates/api/src/control/mesh.rs
-index 98e750d0..4f52895e 100644
+index 98e750d0..865b8767 100644
 --- a/crates/api/src/control/mesh.rs
 +++ b/crates/api/src/control/mesh.rs
-@@ -92,6 +92,22 @@ impl Control {
+@@ -92,6 +92,24 @@ impl Control {
          Ok(Empty {})
      }
  
@@ -23,33 +23,39 @@ index 98e750d0..4f52895e 100644
 +        params: MeshMcpHttpsParams,
 +    ) -> Result<MeshMcpHttpsResult, ApiError> {
 +        let mesh = self.mesh(params.network);
-+        let domains = mesh
++        let state = mesh
 +            .control
 +            .set_mcp_https(params.enabled)
 +            .await
 +            .map_err(|err| map_control_err(mesh.target, None, err))?;
 +        Ok(MeshMcpHttpsResult {
 +            enabled: params.enabled,
-+            domains,
++            domains: state.domains,
++            cert_state: state.cert_state,
++            cert_error: state.cert_error,
 +        })
 +    }
 +
      pub(super) async fn mesh_ping(
          &self,
          params: MeshPingParams,
-@@ -227,6 +243,11 @@ mod tests {
+@@ -227,6 +245,15 @@ mod tests {
              Ok(())
          }
  
-+        async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++        async fn set_mcp_https(&self, enabled: bool) -> io::Result<core::McpHttpsState> {
 +            lock(&self.asked).push(format!("mcp_https {enabled}"));
-+            Ok(vec!["laptop.example.ts.net".into()])
++            Ok(core::McpHttpsState {
++                domains: vec!["laptop.example.ts.net".into()],
++                cert_state: "ready".into(),
++                cert_error: String::new(),
++            })
 +        }
 +
          async fn ping(
              &self,
              peer: IpAddr,
-@@ -344,6 +365,32 @@ mod tests {
+@@ -344,6 +371,32 @@ mod tests {
          }
      }
  
@@ -83,10 +89,10 @@ index 98e750d0..4f52895e 100644
      async fn a_failed_ping_names_the_peer_as_an_unavailable_target() {
          let err = control_with(Arc::new(Keyed))
 diff --git a/crates/common/src/mesh.rs b/crates/common/src/mesh.rs
-index eefa44d2..be2a133f 100644
+index eefa44d2..6aed6806 100644
 --- a/crates/common/src/mesh.rs
 +++ b/crates/common/src/mesh.rs
-@@ -297,6 +297,17 @@ mod control {
+@@ -297,9 +297,29 @@ mod control {
          }
  
          async fn ping(&self, peer: IpAddr, deadline: tokio::time::Instant) -> io::Result<MeshPing>;
@@ -94,7 +100,7 @@ index eefa44d2..be2a133f 100644
 +        /// Lets peers reach the host's MCP server over HTTPS on this device's network
 +        /// address, or stops them; answers the names a certificate can be presented for.
 +        /// `Unsupported` for a network that cannot.
-+        async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++        async fn set_mcp_https(&self, enabled: bool) -> io::Result<McpHttpsState> {
 +            let _ = enabled;
 +            Err(io::Error::new(
 +                io::ErrorKind::Unsupported,
@@ -104,11 +110,23 @@ index eefa44d2..be2a133f 100644
      }
  }
  
++/// What serving MCP over HTTPS answers: the certificate names and where issuance stands.
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct McpHttpsState {
++    pub domains: Vec<String>,
++    /// `pending`, `ready` or `failed`; empty while the switch is off.
++    pub cert_state: String,
++    pub cert_error: String,
++}
++
+ /// The ports of this device's loopback that peers of the joined network may reach at the same
+ /// number of the device's own address on that network.
+ #[derive(Clone, Debug, Default, PartialEq, Eq)]
 diff --git a/crates/mesh/src/control.rs b/crates/mesh/src/control.rs
-index 4e7a6eda..982b6e13 100644
+index 4e7a6eda..51d69596 100644
 --- a/crates/mesh/src/control.rs
 +++ b/crates/mesh/src/control.rs
-@@ -49,6 +49,22 @@ pub(crate) fn set_exit_node(exit_node: &str) -> String {
+@@ -49,6 +49,30 @@ pub(crate) fn set_exit_node(exit_node: &str) -> String {
      json!({"op": "set_exit_node", "exit_node": exit_node}).to_string()
  }
  
@@ -120,29 +138,42 @@ index 4e7a6eda..982b6e13 100644
 +#[serde(default)]
 +struct McpHttpsReply {
 +    domains: Vec<String>,
++    #[serde(rename = "certState")]
++    cert_state: String,
++    #[serde(rename = "certError")]
++    cert_error: String,
 +}
 +
 +/// The names the node can present a certificate for (`crates/tsnet/go/mcp_https.go`).
-+pub(crate) fn mcp_https_reply(reply: &str) -> io::Result<Vec<String>> {
++pub(crate) fn mcp_https_reply(reply: &str) -> io::Result<concord_common::mesh::McpHttpsState> {
 +    let reply: McpHttpsReply = serde_json::from_str(reply)?;
-+    Ok(reply.domains)
++    Ok(concord_common::mesh::McpHttpsState {
++        domains: reply.domains,
++        cert_state: reply.cert_state,
++        cert_error: reply.cert_error,
++    })
 +}
 +
  pub(crate) fn ping(peer: IpAddr, timeout: Duration) -> String {
      json!({"op": "ping", "addr": peer.to_string(), "timeout_ms": timeout_ms(timeout)}).to_string()
  }
-@@ -297,6 +313,15 @@ mod tests {
+@@ -297,6 +321,20 @@ mod tests {
          let traffic_req: serde_json::Value =
              serde_json::from_str(&traffic(Duration::from_secs(30))).unwrap();
          assert_eq!(traffic_req, json!({"op": "traffic", "timeout_ms": 30_000}));
 +        let mcp_req: serde_json::Value = serde_json::from_str(&mcp_https(true)).unwrap();
 +        assert_eq!(mcp_req, json!({"op": "mcp_https", "enabled": true}));
 +        assert_eq!(
-+            mcp_https_reply(r#"{"enabled":true,"domains":["laptop.example.ts.net"]}"#).unwrap(),
++            mcp_https_reply(
++                r#"{"enabled":true,"domains":["laptop.example.ts.net"],"certState":"ready"}"#
++            )
++            .unwrap()
++            .domains,
 +            ["laptop.example.ts.net"]
 +        );
 +        assert!(mcp_https_reply(r#"{"enabled":false,"domains":[]}"#)
 +            .unwrap()
++            .domains
 +            .is_empty());
          let exit_req: serde_json::Value = serde_json::from_str(&set_exit_node("auto:any")).unwrap();
          assert_eq!(
@@ -211,7 +242,7 @@ index 23204e01..fd595c82 100644
              self.state.link_changes.fetch_add(1, Ordering::SeqCst);
          }
 diff --git a/crates/mesh/src/service.rs b/crates/mesh/src/service.rs
-index a66892a9..30396768 100644
+index a66892a9..a5a6aafe 100644
 --- a/crates/mesh/src/service.rs
 +++ b/crates/mesh/src/service.rs
 @@ -3,7 +3,7 @@ use std::net::IpAddr;
@@ -315,7 +346,7 @@ index a66892a9..30396768 100644
          crate::control::ping_reply(&reply)
      }
 +
-+    async fn set_mcp_https(&self, enabled: bool) -> io::Result<Vec<String>> {
++    async fn set_mcp_https(&self, enabled: bool) -> io::Result<concord_common::mesh::McpHttpsState> {
 +        let _serial = self.inner.mcp_https_mu.lock().await;
 +        self.inner.mcp_https.store(enabled, Ordering::SeqCst);
 +        let slot = self.inner.active.load_full();
@@ -671,10 +702,10 @@ index b3bd3269..74a7ed27 100644
              { kind: unary, fun: probe_outbound_ip, name: "probe.outboundIp", exec: Concurrent, params: $crate::types::OutboundIpParams, result: $crate::types::OutboundIp, event: (), policy: None, cap: None }
              { kind: unary, fun: probe_services, name: "probe.services", exec: Concurrent, params: $crate::types::ServicesParams, result: $crate::types::ServiceList, event: (), policy: None, cap: None }
 diff --git a/crates/proto/src/types/mesh.rs b/crates/proto/src/types/mesh.rs
-index 47adb3d9..a8ae6670 100644
+index 47adb3d9..dc5120dc 100644
 --- a/crates/proto/src/types/mesh.rs
 +++ b/crates/proto/src/types/mesh.rs
-@@ -113,6 +113,18 @@ dto! {
+@@ -113,6 +113,22 @@ dto! {
          pub timeout_ms: u32,
      }
  
@@ -688,6 +719,10 @@ index 47adb3d9..a8ae6670 100644
 +        pub enabled: bool,
 +        /// The names the node can present a certificate for; empty until it has one.
 +        pub domains: Vec<String>,
++        /// Certificate issuance: `pending`, `ready` or `failed`.
++        pub cert_state: String,
++        /// Why issuance failed, when it did.
++        pub cert_error: String,
 +    }
 +
      pub struct MeshPingResult {
@@ -805,24 +840,28 @@ index d7173134..a014edc4 100644
  static inline void cts_call_readable(const cts_callbacks *cb) { cb->readable(cb->user); }
  
 diff --git a/crates/tsnet/go/main.go b/crates/tsnet/go/main.go
-index a0ba02f6..389b938b 100644
+index a0ba02f6..96f4302e 100644
 --- a/crates/tsnet/go/main.go
 +++ b/crates/tsnet/go/main.go
-@@ -87,6 +87,8 @@ type node struct {
+@@ -87,6 +87,12 @@ type node struct {
  	authKey string
  	// signingIn is set while the backend asks to log in without that key.
  	signingIn atomic.Bool
 +	// mcpHTTPS lets peers reach the host's MCP server over HTTPS on port 443; see mcp_https.go.
 +	mcpHTTPS atomic.Bool
++	// mcpHTTPSCert is the last certificate state: pending, ready or failed.
++	mcpHTTPSCert atomic.Pointer[string]
++	mcpHTTPSCertErr atomic.Pointer[string]
++	mcpHTTPSPrefetching atomic.Bool
  }
  
  var (
 diff --git a/crates/tsnet/go/mcp_https.go b/crates/tsnet/go/mcp_https.go
 new file mode 100644
-index 00000000..a9f33cee
+index 00000000..823cc1b6
 --- /dev/null
 +++ b/crates/tsnet/go/mcp_https.go
-@@ -0,0 +1,159 @@
+@@ -0,0 +1,204 @@
 +package main
 +
 +/*
@@ -837,6 +876,7 @@ index 00000000..a9f33cee
 +	"fmt"
 +	"io"
 +	"net"
++	"net/http"
 +	"net/netip"
 +	"sync"
 +	"time"
@@ -855,8 +895,42 @@ index 00000000..a9f33cee
 +const mcpHTTPSPrefetchTimeout = 3 * time.Minute
 +
 +type mcpHTTPSReply struct {
-+	Enabled bool     `json:"enabled"`
-+	Domains []string `json:"domains"`
++	Enabled   bool     `json:"enabled"`
++	Domains   []string `json:"domains"`
++	CertState string   `json:"certState,omitempty"`
++	CertError string   `json:"certError,omitempty"`
++}
++
++func (n *node) setCertState(state, errText string) {
++	n.mcpHTTPSCert.Store(&state)
++	n.mcpHTTPSCertErr.Store(&errText)
++}
++
++func (n *node) certState() (string, string) {
++	state, errText := "", ""
++	if v := n.mcpHTTPSCert.Load(); v != nil {
++		state = *v
++	}
++	if v := n.mcpHTTPSCertErr.Load(); v != nil {
++		errText = *v
++	}
++	return state, errText
++}
++
++var acmeTransportOnce sync.Once
++
++// installACMETransport routes the ACME client's HTTPS through the node's own dialer:
++// the vendored client uses http.DefaultClient, whose system resolver would get a TUN
++// fake address and whose socket is not protected, so issuance could never reach
++// Let's Encrypt from inside the VPN.
++func (n *node) installACMETransport() {
++	acmeTransportOnce.Do(func() {
++		http.DefaultTransport = &http.Transport{
++			Proxy:               nil,
++			DialContext:         n.dial,
++			TLSHandshakeTimeout: 30 * time.Second,
++		}
++	})
 +}
 +
 +// setMCPHTTPS records the switch and answers with the names the node can present a
@@ -870,11 +944,14 @@ index 00000000..a9f33cee
 +		}
 +	}
 +	if enabled && len(domains) > 0 {
-+		// Fetch the certificate now, in the background, so the first peer does not
-+		// wait on issuance inside its handshake.
-+		go n.prefetchMCPHTTPSCert(domains)
++		n.installACMETransport()
++		if state, _ := n.certState(); state != "ready" && n.mcpHTTPSPrefetching.CompareAndSwap(false, true) {
++			n.setCertState("pending", "")
++			go n.prefetchMCPHTTPSCert(domains)
++		}
 +	}
-+	return json.Marshal(mcpHTTPSReply{Enabled: enabled, Domains: domains})
++	state, errText := n.certState()
++	return json.Marshal(mcpHTTPSReply{Enabled: enabled, Domains: domains, CertState: state, CertError: errText})
 +}
 +
 +func (n *node) logMCPHTTPS(format string, args ...any) {
@@ -884,8 +961,10 @@ index 00000000..a9f33cee
 +// prefetchMCPHTTPSCert asks for the certificate of each domain the node can present,
 +// which starts issuance if none is cached yet, and logs the outcome.
 +func (n *node) prefetchMCPHTTPSCert(domains []string) {
++	defer n.mcpHTTPSPrefetching.Store(false)
 +	lc, err := n.server.LocalClient()
 +	if err != nil {
++		n.setCertState("failed", "local client: "+err.Error())
 +		n.logMCPHTTPS("prefetching the certificate failed: local client: %v", err)
 +		return
 +	}
@@ -893,8 +972,10 @@ index 00000000..a9f33cee
 +	defer cancel()
 +	for _, domain := range domains {
 +		if _, _, err := lc.CertPair(ctx, domain); err != nil {
++			n.setCertState("failed", err.Error())
 +			n.logMCPHTTPS("prefetching the certificate for %s failed: %v", domain, err)
 +		} else {
++			n.setCertState("ready", "")
 +			n.logMCPHTTPS("certificate for %s is ready", domain)
 +		}
 +	}
@@ -943,7 +1024,10 @@ index 00000000..a9f33cee
 +		GetCertificate: func(hello *tls.ClientHelloInfo) (*tls.Certificate, error) {
 +			cert, err := lc.GetCertificate(hello)
 +			if err != nil {
++				n.setCertState("failed", err.Error())
 +				n.logMCPHTTPS("getting the certificate for %q failed: %v", hello.ServerName, err)
++			} else {
++				n.setCertState("ready", "")
 +			}
 +			return cert, err
 +		},
@@ -1134,7 +1218,7 @@ index 9536b5c6..c39c49d6 100644
      }
  
 diff --git a/schema/api.json b/schema/api.json
-index 9b6f952e..faafb75c 100644
+index 9b6f952e..a46601f3 100644
 --- a/schema/api.json
 +++ b/schema/api.json
 @@ -795,6 +795,17 @@
@@ -1155,7 +1239,7 @@ index 9b6f952e..faafb75c 100644
      {
        "name": "probe.outboundIp",
        "kind": "unary",
-@@ -6074,6 +6085,41 @@
+@@ -6074,6 +6085,51 @@
        ],
        "description": "How a ping reached its peer."
      },
@@ -1187,11 +1271,21 @@ index 9b6f952e..faafb75c 100644
 +            "type": "string"
 +          },
 +          "description": "The names the node can present a certificate for; empty until it has one."
++        },
++        "certState": {
++          "type": "string",
++          "description": "Certificate issuance: `pending`, `ready` or `failed`."
++        },
++        "certError": {
++          "type": "string",
++          "description": "Why issuance failed, when it did."
 +        }
 +      },
 +      "required": [
 +        "enabled",
-+        "domains"
++        "domains",
++        "certState",
++        "certError"
 +      ]
 +    },
      "OutboundIpParams": {

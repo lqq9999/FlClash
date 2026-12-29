@@ -11,6 +11,7 @@ import 'package:fl_clash/providers/app.dart';
 import 'package:fl_clash/providers/config.dart';
 import 'package:fl_clash/providers/core.dart';
 import 'package:fl_clash/providers/database.dart';
+import 'package:fl_clash/providers/mcp.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/state.dart';
 import 'package:flutter/widgets.dart';
@@ -33,6 +34,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
 
   final _feeds = <String, StreamSubscription<Object?>>{};
   StreamSubscription<String>? _crashes;
+  StreamSubscription<void>? _mcpChanges;
   ProviderSubscription<ConfigPatch>? _edits;
   bool _away = false;
   var _shownSince = 0;
@@ -109,6 +111,9 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
         _syncLogFeed();
       }
     });
+    // MCP's get_logs reads the same buffer, so the feed also runs while
+    // the MCP service is on, whatever the log-capture setting says.
+    _mcpChanges = McpService.changes.stream.listen((_) => _syncLogFeed());
     ref.listenManual(appVisibleProvider, (_, visible) {
       _setAway(!visible);
       if (visible && _usageOn) {
@@ -132,7 +137,8 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
           unawaited(ref.read(usageActionProvider.notifier).stop());
         }
       } else if (next != CoreStatus.connected) {
-        _closeFeeds();
+        unawaited(_mcpChanges?.cancel());
+    _closeFeeds();
         ref.read(proxiesActionProvider.notifier).closeGroupsFeed();
       }
       if (prev == CoreStatus.connected && next != CoreStatus.connected) {
@@ -265,7 +271,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     if (ref.read(coreStatusProvider) != CoreStatus.connected) {
       return;
     }
-    if (ref.read(appSettingProvider).openLogs) {
+    if (ref.read(appSettingProvider).openLogs || ModStore.mcpEnabled) {
       _feed('logs', _core.api.watchLogs(), _onLogs);
     } else {
       unawaited(_feeds.remove('logs')?.cancel());
