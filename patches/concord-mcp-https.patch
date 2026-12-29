@@ -485,10 +485,10 @@ index 6585c8b9..930a8dc7 100644
      fn pipe(&self, conn: i64) -> Option<Arc<Pipe>> {
 diff --git a/crates/mesh/src/via/mcp_https.rs b/crates/mesh/src/via/mcp_https.rs
 new file mode 100644
-index 00000000..1d2079f2
+index 00000000..771a4979
 --- /dev/null
 +++ b/crates/mesh/src/via/mcp_https.rs
-@@ -0,0 +1,154 @@
+@@ -0,0 +1,158 @@
 +//! The HTTPS port peers reach the host's MCP server on. The stack's listener outranks its
 +//! admitted port table, so it hangs only while the switch is on.
 +
@@ -498,6 +498,7 @@ index 00000000..1d2079f2
 +use concord_common::sync::lock;
 +use concord_proxy::stack::{NetStream, Stack};
 +use concord_tsnet::Conns;
++use tokio::io::AsyncReadExt as _;
 +use tokio_util::sync::CancellationToken;
 +
 +use super::{Pipe, STREAM_SLOTS, Via, pump_stream};
@@ -602,7 +603,7 @@ index 00000000..1d2079f2
 +
 +    use super::*;
 +    use crate::launch::ManagedNode;
-+    use crate::test_node::TestNode;
++    use crate::launch::tests::{MockNode, MockState};
 +    use crate::testing::{Tracked, test_env};
 +
 +    #[tokio::test]
@@ -619,7 +620,10 @@ index 00000000..1d2079f2
 +            None,
 +            &tracked.tasks,
 +        );
-+        let node = NodeSlot::new_for_test(ManagedNode::Test(TestNode::idle()));
++        let node = NodeSlot::new_for_test(ManagedNode::Mock(MockNode {
++            state: Arc::new(MockState::default()),
++            rx_taken: false,
++        }));
 +
 +        // On before any tunnel carries the node: nothing hangs yet.
 +        via.set_mcp_https(true);
