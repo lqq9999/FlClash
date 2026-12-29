@@ -17,7 +17,7 @@ permissions:
   contents: read
 env:
   FLUTTER_VERSION: '3.50.3'
-  GO_VERSION: '1.27.3'
+  GO_VERSION: '1.27.5'
   NDK_VERSION: r28c
   CA_BUNDLE: cacert-2026-09-25.pem
   CA_BUNDLE_SHA256: a41b5d356aea97a529fe27e0f7316d2f9d946d75927476cf9cf1b90637d00505
