@@ -38,6 +38,7 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
   ProviderSubscription<ConfigPatch>? _edits;
   bool _away = false;
   var _shownSince = 0;
+  final _bannerShownAt = <String, DateTime>{};
   bool _usageOn = false;
   Timer? _usageTimer;
 
@@ -457,17 +458,24 @@ class _CoreContainerState extends ConsumerState<CoreManager> {
     if (entries.isEmpty) return;
     final logs = entries.map(logOf).toList(growable: false);
     ref.read(logsProvider.notifier).update((state) => state.appendAll(logs));
+    final now = DateTime.now();
+    _bannerShownAt.removeWhere(
+      (_, shownAt) => now.difference(shownAt) >= const Duration(seconds: 60),
+    );
     for (final (index, log) in logs.indexed) {
-      if (log.logLevel == LogLevel.error &&
-          entries[index].time >= _shownSince) {
-        throttler.call(
-          FunctionTag.coreErrorNotifier,
-          () => dialogs.showBanner(log.payload, level: BannerLevel.error),
-          duration: const Duration(seconds: 3),
-          fire: true,
-        );
-        break;
+      if (log.logLevel != LogLevel.error ||
+          entries[index].time < _shownSince ||
+          _bannerShownAt.containsKey(log.payload)) {
+        continue;
       }
+      _bannerShownAt[log.payload] = now;
+      throttler.call(
+        FunctionTag.coreErrorNotifier,
+        () => dialogs.showBanner(log.payload, level: BannerLevel.error),
+        duration: const Duration(seconds: 3),
+        fire: true,
+      );
+      break;
     }
   }
 
