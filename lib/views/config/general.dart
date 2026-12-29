@@ -1,9 +1,11 @@
 import 'package:fl_clash/common/common.dart';
+import 'package:fl_clash/common/mcp_api.dart';
 import 'package:fl_clash/common/rulekit_api.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/features/form/form.dart';
 import 'package:fl_clash/l10n/l10n.dart';
 import 'package:fl_clash/models/models.dart';
+import 'package:fl_clash/providers/mcp.dart';
 import 'package:fl_clash/providers/mitm.dart';
 import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/rulekit.dart';
@@ -310,6 +312,86 @@ class _RuleKitItemsState extends ConsumerState<RuleKitItems> {
   }
 }
 
+/// MCP service switch, bind scope, address and token (tap to copy).
+class McpItems extends ConsumerStatefulWidget {
+  const McpItems({super.key});
+
+  @override
+  ConsumerState<McpItems> createState() => _McpItemsState();
+}
+
+class _McpItemsState extends ConsumerState<McpItems> {
+  List<String> _addresses = const [];
+
+  @override
+  void initState() {
+    super.initState();
+    McpService.lanAddresses().then((addresses) {
+      if (mounted) setState(() => _addresses = addresses);
+    });
+  }
+
+  Future<void> _sync() async {
+    final container = ProviderScope.containerOf(context, listen: false);
+    final error = await McpService.sync(container);
+    if (error != null) {
+      dialogs.showBanner(error, level: BannerLevel.error);
+    }
+    if (mounted) setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final enabled = ModStore.mcpEnabled;
+    final lan = ModStore.mcpLan;
+    final token = ModStore.mcpToken;
+    final host = lan && _addresses.isNotEmpty ? _addresses.first : '127.0.0.1';
+    final url = 'http://$host:$mcpPort/mcp';
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        ListItem.toggle(
+          title: const Text('MCP 服务'),
+          subtitle: Text(lan ? '端口 $mcpPort，局域网可连' : '127.0.0.1:$mcpPort，仅本机'),
+          value: enabled,
+          onChanged: (value) async {
+            await ModStore.setMcpEnabled(value);
+            await _sync();
+          },
+        ),
+        if (enabled) ...[
+          ListItem.toggle(
+            title: const Text('MCP 局域网接入'),
+            subtitle: const Text('关=仅本机，开=局域网/Tailscale'),
+            value: lan,
+            onChanged: (value) async {
+              await ModStore.setMcpLan(value);
+              await _sync();
+            },
+          ),
+          ListItem(
+            title: const Text('MCP 地址'),
+            subtitle: Text(url),
+            onTap: () async {
+              await Clipboard.setData(ClipboardData(text: url));
+              dialogs.showBanner('MCP 地址已复制');
+            },
+          ),
+          if (token.isNotEmpty)
+            ListItem(
+              title: const Text('MCP 令牌'),
+              subtitle: Text(token),
+              onTap: () async {
+                await Clipboard.setData(ClipboardData(text: token));
+                dialogs.showBanner('MCP 令牌已复制');
+              },
+            ),
+        ],
+      ],
+    );
+  }
+}
+
 class GeneralView extends ConsumerWidget {
   const GeneralView({super.key});
 
@@ -395,6 +477,7 @@ class GeneralView extends ConsumerWidget {
         AuthenticationPasswordItem(),
       ],
       const RuleKitItems(),
+      const McpItems(),
     ];
   }
 

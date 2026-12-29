@@ -39,6 +39,9 @@ class RuleKitService {
   }
 }
 
+RuleKitBackend ruleKitBackend(ProviderContainer container) =>
+    _RuleKitBackend(container);
+
 const _groupTypes = {
   'selector',
   'urltest',

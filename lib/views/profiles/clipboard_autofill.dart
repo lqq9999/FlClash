@@ -51,10 +51,16 @@ String? pickClipboardNodes(String text) {
   if (lines.isEmpty) return null;
   if (lines.length == 1 && lines.single.isUrl) return lines.single;
   if (lines.every(
-    (line) => line.isShareLink || parseSurgeAnytlsLine(line) != null,
+    (line) => line.isShareLink || parseClientNodeLine(line) != null,
   )) {
     return lines.join('\n');
   }
+  final nodeLines = [
+    for (final line in lines)
+      if (line.isShareLink || parseClientNodeLine(line) != null) line,
+  ];
+  if (nodeLines.isNotEmpty) return nodeLines.join('\n');
+  if (parseSurgeWireGuardSections(text).isNotEmpty) return text.trim();
   final links = extractNodes(text).links;
   return links.isEmpty ? null : links.join('\n');
 }

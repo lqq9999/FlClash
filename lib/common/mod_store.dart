@@ -1071,6 +1071,28 @@ class ModStore {
     await _prefs?.setString('mod_rulekit_token', value);
   }
 
+  // --- MCP service: switch + token + bind scope, this device only. ---
+  static bool get mcpEnabled => _prefs?.getBool('mod_mcp_enabled') ?? false;
+
+  static Future<void> setMcpEnabled(bool value) async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_mcp_enabled', value);
+  }
+
+  static String get mcpToken => _prefs?.getString('mod_mcp_token') ?? '';
+
+  static Future<void> setMcpToken(String value) async {
+    await ensureLoaded();
+    await _prefs?.setString('mod_mcp_token', value);
+  }
+
+  static bool get mcpLan => _prefs?.getBool('mod_mcp_lan') ?? false;
+
+  static Future<void> setMcpLan(bool value) async {
+    await ensureLoaded();
+    await _prefs?.setBool('mod_mcp_lan', value);
+  }
+
   /// Raw mod entries, for explicitly embedding in a backup archive.
   static Map<String, Object?> exportEntries() {
     final prefs = _prefs;
@@ -1083,7 +1105,10 @@ class ModStore {
             key != 'mod_webdav_auto_days' &&
             key != 'mod_webdav_last_backup_at' &&
             key != 'mod_rulekit_enabled' &&
-            key != 'mod_rulekit_token')
+            key != 'mod_rulekit_token' &&
+            key != 'mod_mcp_enabled' &&
+            key != 'mod_mcp_token' &&
+            key != 'mod_mcp_lan')
           key: prefs.get(key),
     };
   }
@@ -1098,7 +1123,10 @@ class ModStore {
       if (entry.key == 'mod_webdav_auto_days' ||
           entry.key == 'mod_webdav_last_backup_at' ||
           entry.key == 'mod_rulekit_enabled' ||
-          entry.key == 'mod_rulekit_token') {
+          entry.key == 'mod_rulekit_token' ||
+          entry.key == 'mod_mcp_enabled' ||
+          entry.key == 'mod_mcp_token' ||
+          entry.key == 'mod_mcp_lan') {
         continue;
       }
       final value = entry.value;

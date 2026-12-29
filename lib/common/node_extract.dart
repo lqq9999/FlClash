@@ -1,7 +1,7 @@
 import 'dart:convert';
 
 import 'constant.dart';
-import 'surge_anytls.dart';
+import 'client_node_lines.dart';
 import 'wireguard_link.dart';
 import 'yaml.dart';
 
@@ -40,8 +40,8 @@ NodeExtraction _extract(String text, int depth) {
         link,
   ];
   final surgeProxies = [
-    for (final line in text.split('\n'))
-      ?parseSurgeAnytlsLine(line),
+    for (final line in text.split('\n')) ?parseClientNodeLine(line),
+    ...parseSurgeWireGuardSections(text),
   ];
   if (links.isNotEmpty || surgeProxies.isNotEmpty) {
     return (

@@ -645,10 +645,21 @@ class ProfilesAction extends _$ProfilesAction {
         _localNodesProfile!.label,
       for (final proxy in existing) proxy['name'].toString(),
     };
-    final surgeProxies = <Map<String, dynamic>>[];
+    final surgeProxies = <Map<String, dynamic>>[
+      for (final proxy in parseSurgeWireGuardSections(links.join('\n')))
+        {...proxy, 'name': freeProxyName(proxy['name'].toString(), taken)},
+    ];
     final shareLinks = <String>[];
+    var inWireGuardSection = false;
     for (final link in links) {
-      final surge = parseSurgeAnytlsLine(link);
+      if (RegExp(r'^\[WireGuard\s+.+\]$', caseSensitive: false)
+          .hasMatch(link.trim())) {
+        inWireGuardSection = true;
+        continue;
+      }
+      if (link.trim().startsWith('[')) inWireGuardSection = false;
+      if (inWireGuardSection) continue;
+      final surge = parseClientNodeLine(link);
       if (surge != null) {
         surgeProxies.add({
           ...surge,

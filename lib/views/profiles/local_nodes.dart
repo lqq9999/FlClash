@@ -61,14 +61,22 @@ class _AddLocalNodeDialogState extends State<_AddLocalNodeDialog> {
         links.length == 1 &&
         (links.single.startsWith('http://') ||
             links.single.startsWith('https://'));
-    if (!isSubscription &&
-        links.any(
-          (link) => !link.isShareLink && parseSurgeAnytlsLine(link) == null,
-        )) {
+    var inWireGuardSection = false;
+    bool unreadable(String link) {
+      if (RegExp(r'^\[WireGuard\s+.+\]$', caseSensitive: false)
+          .hasMatch(link)) {
+        inWireGuardSection = true;
+        return false;
+      }
+      if (link.startsWith('[')) inWireGuardSection = false;
+      if (inWireGuardSection) return false;
+      return !link.isShareLink && parseClientNodeLine(link) == null;
+    }
+
+    if (!isSubscription && links.any(unreadable)) {
       setState(
         () => _error =
-            '只认节点链接（ss://、vmess://、vless://、trojan://、'
-            'hysteria2://、tuic://、anytls://、wireguard:// 等）或机场订阅链接',
+            '只认节点链接、圈X/Surge/Loon 格式的节点行或机场订阅链接',
       );
       return;
     }
