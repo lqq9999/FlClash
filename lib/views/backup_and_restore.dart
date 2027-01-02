@@ -141,6 +141,7 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
         title: '历史备份（保留最近 7 份）',
         sections: [SelectionSection(items: names)],
         labelBuilder: (item) => item,
+        labelMaxLines: 2,
         selectedOf: (_) => null,
         onSelected: (item) => Navigator.of(context).pop(item),
       ),
@@ -238,7 +239,11 @@ class _BackupAndRestoreState extends ConsumerState<BackupAndRestore>
                 ),
                 ListItem.input(
                   title: Text(appLocalizations.file),
-                  subtitle: Text(dav.fileName),
+                  subtitle: Text(
+                    dav.fileName,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                  ),
                   dialogTitle: appLocalizations.file,
                   value: dav.fileName,
                   resetValue: defaultDavFileName,

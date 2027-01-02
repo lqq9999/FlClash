@@ -25,6 +25,7 @@ class SelectionSheet<T> extends ConsumerStatefulWidget {
   final ValueChanged<T> onSelected;
   final String? emptyLabel;
   final NullStatus? loadingStatus;
+  final int labelMaxLines;
 
   /// A picked item collapses out instead of the sheet closing, which it does
   /// once the last item is picked.
@@ -40,6 +41,7 @@ class SelectionSheet<T> extends ConsumerStatefulWidget {
     required this.onSelected,
     this.emptyLabel,
     this.loadingStatus,
+    this.labelMaxLines = 1,
     this.removeOnSelect = false,
   });
 
@@ -256,7 +258,7 @@ class _SelectionSheetState<T> extends ConsumerState<SelectionSheet<T>>
     final title = TooltipText(
       text: Text(
         widget.labelBuilder(item),
-        maxLines: 1,
+        maxLines: widget.labelMaxLines,
         overflow: TextOverflow.ellipsis,
       ),
     );
