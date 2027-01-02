@@ -146,14 +146,22 @@ class ResourcesAction extends _$ResourcesAction {
       for (final profile in ref.read(profilesProvider)) profile.id,
     ]) {
       final profile = ref.read(profilesProvider).getProfile(id);
-      if (profile != null &&
-          profile.type == ProfileType.url &&
-          profile.autoUpdate &&
-          (profile.lastUpdateDate
-                  ?.add(profile.autoUpdateDuration)
-                  .isBeforeNow ??
-              true)) {
+      if (profile == null || !profile.autoUpdate) continue;
+      final due =
+          profile.lastUpdateDate
+              ?.add(profile.autoUpdateDuration)
+              .isBeforeNow ??
+          true;
+      if (!due) continue;
+      if (profile.type == ProfileType.url) {
         yield (profile.realLabel, () => profiles.updateProfile(profile));
+      } else if (profiles.localNodeSourceUrl(profile) != null) {
+        yield (
+          profile.realLabel,
+          () async {
+            await profiles.refreshNodeSubscription(profile);
+          },
+        );
       }
     }
     if (ref.read(patchClashConfigProvider).geoAutoUpdate) {

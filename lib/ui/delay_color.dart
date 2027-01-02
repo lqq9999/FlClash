@@ -16,13 +16,13 @@ extension DelayColorScheme on ColorScheme {
     return _tierRed;
   }
 
-  /// Speed tiered against the fastest measured speed in its group.
-  Color? speedColor(double speed, double groupMaxSpeed) {
-    if (speed <= 0 || groupMaxSpeed <= 0) return null;
-    final ratio = speed / groupMaxSpeed;
-    if (ratio >= 0.7) return _tierGreen;
-    if (ratio >= 0.4) return _tierYellowGreen;
-    if (ratio >= 0.2) return _tierOrange;
+  /// Speed tiered by absolute MB/s: >=9 green, 5-9 yellow-green,
+  /// 2-5 orange, below 2 red.
+  Color? speedColor(double speed) {
+    if (speed <= 0) return null;
+    if (speed >= 9) return _tierGreen;
+    if (speed >= 5) return _tierYellowGreen;
+    if (speed >= 2) return _tierOrange;
     return _tierRed;
   }
 }

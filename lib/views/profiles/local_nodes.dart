@@ -9,6 +9,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/state.dart';
 import 'package:fl_clash/ui/icons/icons.dart';
 import 'package:fl_clash/widgets/widgets.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -365,6 +366,41 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
     await _reload();
   }
 
+  Future<void> _copyShareLinks(List<Map<String, dynamic>> nodes) async {
+    if (nodes.isEmpty) return;
+    final List<String> links;
+    try {
+      links = await ref.read(coreHandlerProvider).encodeShareLinks(nodes);
+    } catch (error) {
+      dialogs.showBanner(
+        '生成分享链接失败：${compactError(error)}',
+        level: BannerLevel.warning,
+      );
+      return;
+    }
+    final valid = [
+      for (final link in links)
+        if (link.trim().contains('://')) link.trim(),
+    ];
+    if (valid.isEmpty) {
+      dialogs.showBanner(
+        nodes.length == 1
+            ? '${nodes.single['type']} 协议不支持生成分享链接'
+            : '选中的节点都不支持生成分享链接',
+        level: BannerLevel.warning,
+      );
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: valid.join('\n')));
+    final skipped = nodes.length - valid.length;
+    dialogs.showBanner(
+      valid.length == 1 && skipped == 0
+          ? '分享链接已复制'
+          : '已复制 ${valid.length} 条分享链接'
+                '${skipped > 0 ? '，$skipped 个不支持已跳过' : ''}',
+    );
+  }
+
   void _toggleSelected(String name) {
     setState(() {
       if (!_selected.remove(name)) {
@@ -424,6 +460,15 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
             child: Text(allSelected ? '全不选' : '全选'),
           ),
           const Spacer(),
+          TextButton(
+            onPressed: _selected.isEmpty
+                ? null
+                : () => _copyShareLinks([
+                    for (final node in nodes)
+                      if (_selected.contains(node['name'].toString())) node,
+                  ]),
+            child: Text('复制已选（${_selected.length}）'),
+          ),
           FilledButton(
             onPressed: _selected.isEmpty ? null : _handleDeleteSelected,
             style: ButtonStyle.from(
@@ -506,60 +551,92 @@ class _LocalNodesViewState extends ConsumerState<LocalNodesView> {
                   ),
               children: [
                 for (final node in shown!)
-                  DecorationListItem(
-                    title: Text(
-                      node['name'].toString(),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    subtitle: Text(
-                      _nodeSubtitle(node, [
-                        ref.read(currentProfileIdProvider),
-                        widget.profileId,
-                      ]),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                    ),
-                    trailing: Row(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        if (_delays[node['name'].toString()] case final delay?
-                            when delay != 0)
-                          Padding(
-                            padding: const EdgeInsets.only(right: 4),
-                            child: Text(
-                              delay > 0 ? '$delay ms' : '超时',
-                              style: TextStyle(
-                                color: context.colorScheme.delayColor(delay),
+                  ContextMenuRegion(
+                    menuBuilder: _selecting
+                        ? null
+                        : (_) => [
+                            PopupMenuItem(
+                              glyph: AppGlyphs.copy,
+                              label: '复制分享链接',
+                              onPressed: () => _copyShareLinks([node]),
+                            ),
+                          ],
+                    child: DecorationListItem(
+                      title: Text(
+                        node['name'].toString(),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      subtitle: Text(
+                        _nodeSubtitle(node, [
+                          ref.read(currentProfileIdProvider),
+                          widget.profileId,
+                        ]),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      trailing: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (_delays[node['name'].toString()] case final delay?
+                              when delay != 0)
+                            Padding(
+                              padding: const EdgeInsets.only(right: 4),
+                              child: Text(
+                                delay > 0 ? '$delay ms' : '超时',
+                                style: TextStyle(
+                                  color: context.colorScheme.delayColor(delay),
+                                ),
                               ),
                             ),
-                          ),
-                        if (_selecting)
-                          Checkbox(
-                            value: _selected.contains(
-                              node['name'].toString(),
+                          if (_selecting)
+                            Checkbox(
+                              value: _selected.contains(
+                                node['name'].toString(),
+                              ),
+                              isCircle: true,
+                              onChanged: (_) =>
+                                  _toggleSelected(node['name'].toString()),
+                            )
+                          else
+                            Transform.translate(
+                              offset: const Offset(8, 0),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  IconButton(
+                                    tooltip: context.appLocalizations.edit,
+                                    onPressed: () => _handleEdit(node),
+                                    padding: EdgeInsets.zero,
+                                    style: ButtonStyle.from(
+                                      minimumSize: const Size(36, 44),
+                                      fixedSize: const Size(36, 44),
+                                      tapTargetSize:
+                                          TapTargetSize.shrinkWrap,
+                                    ),
+                                    icon: const GlyphIcon(AppGlyphs.edit),
+                                  ),
+                                  IconButton(
+                                    tooltip: context.appLocalizations.delete,
+                                    onPressed: () => _handleDelete(node),
+                                    padding: EdgeInsets.zero,
+                                    style: ButtonStyle.from(
+                                      minimumSize: const Size(36, 44),
+                                      fixedSize: const Size(36, 44),
+                                      tapTargetSize:
+                                          TapTargetSize.shrinkWrap,
+                                    ),
+                                    icon: const GlyphIcon(AppGlyphs.delete),
+                                  ),
+                                ],
+                              ),
                             ),
-                            isCircle: true,
-                            onChanged: (_) =>
-                                _toggleSelected(node['name'].toString()),
-                          )
-                        else ...[
-                          IconButton(
-                            tooltip: context.appLocalizations.edit,
-                            onPressed: () => _handleEdit(node),
-                            icon: const GlyphIcon(AppGlyphs.edit),
-                          ),
-                          IconButton(
-                            tooltip: context.appLocalizations.delete,
-                            onPressed: () => _handleDelete(node),
-                            icon: const GlyphIcon(AppGlyphs.delete),
-                          ),
                         ],
-                      ],
+                      ),
+                      onPressed: _selecting
+                          ? () => _toggleSelected(node['name'].toString())
+                          : () => _handleEdit(node),
                     ),
-                    onPressed: _selecting
-                        ? () => _toggleSelected(node['name'].toString())
-                        : () => _handleEdit(node),
                   ),
               ],
             ),

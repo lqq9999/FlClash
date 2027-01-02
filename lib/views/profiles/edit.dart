@@ -54,6 +54,12 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
   late SetupAction _setupAction;
   Uint8List? _fileData;
 
+  /// URL profiles and node subscriptions (extra nodes with a source
+  /// link) can refresh themselves; local nodes and files cannot.
+  bool get _hasAutoUpdate =>
+      widget.profile.type == ProfileType.url ||
+      (ModStore.localNodeSources['${widget.profile.id}'] ?? '').isNotEmpty;
+
   @override
   void initState() {
     super.initState();
@@ -93,21 +99,23 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
     if (labelError != null) {
       return (field: _ProfileField.label, message: labelError);
     }
-    if (widget.profile.type != ProfileType.url) {
+    if (!_hasAutoUpdate) {
       return null;
     }
-    final url = _urlController.text;
-    if (url.isEmpty) {
-      return (
-        field: _ProfileField.url,
-        message: appLocalizations.profileUrlNullValidationDesc,
-      );
-    }
-    if (!url.isUrl) {
-      return (
-        field: _ProfileField.url,
-        message: appLocalizations.profileUrlInvalidValidationDesc,
-      );
+    if (widget.profile.type == ProfileType.url) {
+      final url = _urlController.text;
+      if (url.isEmpty) {
+        return (
+          field: _ProfileField.url,
+          message: appLocalizations.profileUrlNullValidationDesc,
+        );
+      }
+      if (!url.isUrl) {
+        return (
+          field: _ProfileField.url,
+          message: appLocalizations.profileUrlInvalidValidationDesc,
+        );
+      }
     }
     if (!_autoUpdate) {
       return null;
@@ -333,7 +341,7 @@ class _EditProfileViewState extends ConsumerState<EditProfileView> {
           _AgeSecretKeyField(controller: _ageSecretKeyController),
         ],
       ),
-      if (isUrl)
+      if (_hasAutoUpdate)
         generateSection(
           items: [
             FormRow(

@@ -641,7 +641,7 @@ class ProxyCard extends ConsumerWidget {
                     Flexible(
                       child: _ProxyDesc(proxy: proxy, style: typeStyle),
                     ),
-                    _SpeedText(proxy: proxy, groupName: groupName),
+                    _SpeedText(proxy: proxy),
                   ],
                 ),
               ),
@@ -661,7 +661,7 @@ class ProxyCard extends ConsumerWidget {
                     text: Text(proxy.type, maxLines: 1, style: typeStyle),
                   ),
                 ),
-                _SpeedText(proxy: proxy, groupName: groupName),
+                _SpeedText(proxy: proxy),
                 delayText,
               ],
             ),
@@ -812,10 +812,9 @@ class _ChainLine extends ConsumerWidget {
 }
 
 class _SpeedText extends ConsumerWidget {
-  const _SpeedText({required this.proxy, required this.groupName});
+  const _SpeedText({required this.proxy});
 
   final Proxy proxy;
-  final String groupName;
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -843,16 +842,7 @@ class _SpeedText extends ConsumerWidget {
     final stale =
         DateTime.now().millisecondsSinceEpoch - testedAt >
         const Duration(days: 7).inMilliseconds;
-    // speedVersion above rebuilds this on every new result, so a plain
-    // read of the group members is fresh enough for the maximum.
-    var groupMaxSpeed = 0.0;
-    for (final member
-        in ref.read(groupsProvider).getGroup(groupName)?.all ??
-            const <Proxy>[]) {
-      final memberSpeed = ModStore.speedOf(profileId, member.name) ?? 0;
-      if (memberSpeed > groupMaxSpeed) groupMaxSpeed = memberSpeed;
-    }
-    final tierColor = context.colorScheme.speedColor(speed, groupMaxSpeed);
+    final tierColor = context.colorScheme.speedColor(speed);
     return Padding(
       padding: const EdgeInsets.symmetric(horizontal: 8),
       child: Text(
