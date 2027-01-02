@@ -8,7 +8,7 @@ extension _McpCustomTools3 on _McpBackend {
     final proxyName = _arg(args, 'proxy');
     if (proxyName.isEmpty) throw const McpToolError('proxy 不能为空');
     final target = _arg(args, 'target');
-    final library = await _container.read(customProxiesProvider.future);
+    final library = await _readFuture(customProxiesProvider);
     final proxy = library.where((item) => item.name == proxyName).firstOrNull;
     if (proxy == null) throw McpToolError('节点库里没有这个节点：$proxyName');
     if (target.isNotEmpty) {
@@ -18,17 +18,13 @@ extension _McpCustomTools3 on _McpBackend {
       if (target == proxyName) {
         throw const McpToolError('前置代理不能是节点自己');
       }
-      final groups = await _container.read(
-        proxyGroupsProvider(profile.id).future,
-      );
+      final groups = await _readFuture(proxyGroupsProvider(profile.id));
       final groupNames = {for (final group in groups) group.name};
       if (!groupNames.contains(target) &&
           !library.any((item) => item.name == target)) {
         throw McpToolError('前置目标不存在（要是本配置的策略组或节点库节点）：$target');
       }
-      final dialers = await _container.read(
-        proxyDialersProvider(profile.id).future,
-      );
+      final dialers = await _readFuture(proxyDialersProvider(profile.id));
       final nameById = {for (final item in library) item.id: item.name};
       final dialerByName = <String, String>{
         for (final entry in dialers.entries)
@@ -52,7 +48,7 @@ extension _McpCustomTools3 on _McpBackend {
       afterResponse: () => _deferred(() async {
         final sub = _container.listen(provider, (_, _) {});
         try {
-          await _container.read(provider.future);
+          await _readFuture(provider);
           _container
               .read(provider.notifier)
               .set(proxy.id, target.isEmpty ? null : target);
@@ -144,15 +140,9 @@ extension _McpCustomTools3 on _McpBackend {
     final url = _arg(args, 'url');
     if (url.isEmpty) throw const McpToolError('url 不能为空');
     if (!url.isUrl) throw const McpToolError('url 不是有效的链接');
-    final groups = await _container.read(
-      proxyGroupsProvider(profile.id).future,
-    );
-    final rules = await _container.read(
-      profileRulesProvider(profile.id).future,
-    );
-    final dialers = await _container.read(
-      proxyDialersProvider(profile.id).future,
-    );
+    final groups = await _readFuture(proxyGroupsProvider(profile.id));
+    final rules = await _readFuture(profileRulesProvider(profile.id));
+    final dialers = await _readFuture(proxyDialersProvider(profile.id));
     final nonEmpty =
         groups.isNotEmpty ||
         rules.isNotEmpty ||
@@ -184,15 +174,9 @@ extension _McpCustomTools3 on _McpBackend {
         throw const McpToolError('下载或解析导入配置失败，检查链接是否可达且是完整配置');
       }
     }();
-    final groupsNow = await _container.read(
-      proxyGroupsProvider(profile.id).future,
-    );
-    final rulesNow = await _container.read(
-      profileRulesProvider(profile.id).future,
-    );
-    final dialersNow = await _container.read(
-      proxyDialersProvider(profile.id).future,
-    );
+    final groupsNow = await _readFuture(proxyGroupsProvider(profile.id));
+    final rulesNow = await _readFuture(profileRulesProvider(profile.id));
+    final dialersNow = await _readFuture(proxyDialersProvider(profile.id));
     final profileNow = _container
         .read(profilesProvider)
         .where((item) => item.id == profile.id)

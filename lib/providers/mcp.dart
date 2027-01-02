@@ -20,6 +20,7 @@ import 'package:fl_clash/providers/providers.dart';
 import 'package:fl_clash/providers/rulekit.dart';
 import 'package:fl_clash/state.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:riverpod/misc.dart' show AsyncProviderListenable;
 
 part 'mcp_core_tools.dart';
 part 'mcp_custom_tools.dart';
@@ -117,6 +118,19 @@ class _McpBackend implements McpBackend {
 
   final ProviderContainer _container;
   final RuleKitBackend _rules;
+
+  /// Awaits an async provider while holding a subscription: most are
+  /// autoDispose, and a bare container.read(...future) has no listener,
+  /// so the provider is disposed mid-await (ProviderDisposed) whenever
+  /// no page happens to be watching it.
+  Future<T> _readFuture<T>(AsyncProviderListenable<T> provider) async {
+    final sub = _container.listen(provider, (_, _) {});
+    try {
+      return await _container.read(provider.future);
+    } finally {
+      sub.close();
+    }
+  }
 
   static bool backupRestoreRunning = false;
 

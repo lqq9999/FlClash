@@ -102,15 +102,15 @@ extension _McpCustomTools2 on _McpBackend {
       throw const McpToolError('action 只能是 add/update/delete/copy');
     }
     final provider = proxyGroupsProvider(profile.id);
-    final groups = await _container.read(provider.future);
-    final library = await _container.read(customProxiesProvider.future);
+    final groups = await _readFuture(provider);
+    final library = await _readFuture(customProxiesProvider);
     final name = _ctStringArg(args, 'name');
     final existing = groups.where((group) => group.name == name).firstOrNull;
 
     Future<void> write(void Function() apply) async {
       final sub = _container.listen(provider, (_, _) {});
       try {
-        await _container.read(provider.future);
+        await _readFuture(provider);
         apply();
       } finally {
         sub.close();
@@ -355,9 +355,7 @@ extension _McpCustomTools2 on _McpBackend {
     final finalName = group.name;
     final type = group.type.value;
     await _ctValidateFilters([group.filter, group.excludeFilter]);
-    final dialers = await _container.read(
-      proxyDialersProvider(profile.id).future,
-    );
+    final dialers = await _readFuture(proxyDialersProvider(profile.id));
     final nameById = {for (final proxy in library) proxy.id: proxy.name};
     _ctCheckGroupLoop(group, groups, library, {
       for (final entry in dialers.entries)
@@ -421,7 +419,7 @@ extension _McpCustomTools2 on _McpBackend {
   Future<Map<String, Object?>> _listNodeLibrary(
     Map<String, Object?> args,
   ) async {
-    final library = await _container.read(customProxiesProvider.future);
+    final library = await _readFuture(customProxiesProvider);
     return {
       'count': library.length,
       'nodes': [
@@ -561,7 +559,7 @@ extension _McpCustomTools2 on _McpBackend {
     if (!const {'add', 'update', 'delete'}.contains(action)) {
       throw const McpToolError('action 只能是 add/update/delete');
     }
-    final library = await _container.read(customProxiesProvider.future);
+    final library = await _readFuture(customProxiesProvider);
     final name = _ctStringArg(args, 'name');
     final existing = library.where((proxy) => proxy.name == name).firstOrNull;
 
@@ -571,7 +569,7 @@ extension _McpCustomTools2 on _McpBackend {
     ) async {
       final sub = _container.listen(customProxiesProvider, (_, _) {});
       try {
-        await _container.read(customProxiesProvider.future);
+        await _readFuture(customProxiesProvider);
         apply();
       } finally {
         sub.close();
@@ -630,7 +628,7 @@ extension _McpCustomTools2 on _McpBackend {
             : '节点库里已有同名节点：$finalName',
       );
     }
-    final groupNames = await _container.read(customGroupNamesProvider.future);
+    final groupNames = await _readFuture(customGroupNamesProvider);
     if (groupNames.contains(finalName)) {
       throw McpToolError('已有同名策略组：$finalName');
     }
@@ -711,10 +709,8 @@ extension _McpCustomTools2 on _McpBackend {
     Map<String, Object?> args,
   ) async {
     final profile = _ctProfile(args, customOnly: true);
-    final dialers = await _container.read(
-      proxyDialersProvider(profile.id).future,
-    );
-    final library = await _container.read(customProxiesProvider.future);
+    final dialers = await _readFuture(proxyDialersProvider(profile.id));
+    final library = await _readFuture(customProxiesProvider);
     final nameById = {for (final proxy in library) proxy.id: proxy.name};
     final entries = [
       for (final entry in dialers.entries)

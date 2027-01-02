@@ -370,7 +370,7 @@ extension _McpSystemTools on _McpBackend {
       if (dialerProxy != null && dialerProxy.isNotEmpty) {
         final targets = await _friendly(
           '读前置候选失败',
-          () => _container.read(tailnetTargetsProvider(profile!.id).future),
+          () => _readFuture(tailnetTargetsProvider(profile!.id)),
         );
         if (!targets.contains(dialerProxy)) {
           throw McpToolError('当前订阅里没有这个前置组/节点：$dialerProxy');

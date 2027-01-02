@@ -210,7 +210,7 @@ extension _McpCoreTools on _McpBackend {
     final profileId = _container.read(currentProfileIdProvider);
     final preview = profileId == null
         ? null
-        : await _container.read(sourcePreviewProvider(profileId).future);
+        : await _readFuture(sourcePreviewProvider(profileId));
     final lines = [
       for (final rule in added) '${rule.type},${rule.value},${rule.policy}',
       ...?preview?.matchRules,

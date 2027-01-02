@@ -129,7 +129,7 @@ extension _McpSystemTools2 on _McpBackend {
 
   Future<List<MitmModule>> _modules() => _friendly(
     '读 MITM 模块列表失败',
-    () => _container.read(mitmModulesProvider.future),
+    () => _readFuture(mitmModulesProvider),
   );
 
   Future<MitmModule> _moduleByName(String name) async {
@@ -296,7 +296,7 @@ extension _McpSystemTools2 on _McpBackend {
   ) async {
     final details = await _friendly(
       '读模块内容失败',
-      () => _container.read(mitmModuleContentProvider(module.id).future),
+      () => _readFuture(mitmModuleContentProvider(module.id)),
     );
     if (details == null) {
       throw McpToolError('读不到模块「${module.name}」内容（内核未运行？）');
@@ -353,17 +353,17 @@ extension _McpSystemTools2 on _McpBackend {
 
   Future<List<IconSet>> _iconSets() => _friendly(
     '读图标集列表失败',
-    () => _container.read(iconSetsProvider.future),
+    () => _readFuture(iconSetsProvider),
   );
 
   Future<List<ClashProvider>> _ruleProviders() => _friendly(
     '读规则提供者列表失败',
-    () => _container.read(clashProvidersProvider.future),
+    () => _readFuture(clashProvidersProvider),
   );
 
   Future<List<Script>> _scripts() => _friendly(
     '读脚本列表失败',
-    () => _container.read(scriptsProvider.future),
+    () => _readFuture(scriptsProvider),
   );
 
   String _geoFileNameOf(GeoResource type) => switch (type) {

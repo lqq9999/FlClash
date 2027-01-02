@@ -342,11 +342,9 @@ extension _McpProxyTools2 on _McpBackend {
     final exit = _arg(args, 'exit');
     if (exit.isEmpty) throw const McpToolError('exit 不能为空');
     final target = _arg(args, 'target');
-    final own = await _container.read(profileRulesProvider(profile.id).future);
-    final global = await _container.read(globalRulesProvider.future);
-    final disabled = (await _container.read(
-      profileDisabledRuleIdsProvider(profile.id).future,
-    )).toSet();
+    final own = await _readFuture(profileRulesProvider(profile.id));
+    final global = await _readFuture(globalRulesProvider);
+    final disabled = (await _readFuture(profileDisabledRuleIdsProvider(profile.id))).toSet();
     final knownExits = customExitsOf([
       ...own,
       ...global.where((rule) => !disabled.contains(rule.id)),
@@ -425,7 +423,7 @@ extension _McpProxyTools2 on _McpBackend {
     final scriptName = _arg(args, 'script');
     int? scriptId;
     if (scriptName.isNotEmpty) {
-      final scripts = await _container.read(scriptsProvider.future);
+      final scripts = await _readFuture(scriptsProvider);
       final matches = [
         for (final script in scripts)
           if (script.label == scriptName) script,
@@ -450,7 +448,7 @@ extension _McpProxyTools2 on _McpBackend {
   }
 
   Future<Map<String, Object?>> _listScripts() async {
-    final scripts = await _container.read(scriptsProvider.future);
+    final scripts = await _readFuture(scriptsProvider);
     return {
       'count': scripts.length,
       'scripts': [for (final script in scripts) script.label],
@@ -474,7 +472,7 @@ extension _McpProxyTools2 on _McpBackend {
       throw const McpToolError('type 和 policy 不能为空');
     }
     final enabled = _boolArg(args, 'enabled');
-    final rules = await _container.read(globalRulesProvider.future);
+    final rules = await _readFuture(globalRulesProvider);
     final matches = [
       for (final rule in rules)
         if (rule.ruleAction.value == type &&
@@ -485,7 +483,7 @@ extension _McpProxyTools2 on _McpBackend {
     if (matches.isEmpty) {
       throw McpToolError('全局附加规则里没有这条：$type,$value,$policy');
     }
-    await _container.read(profileDisabledRuleIdsProvider(profile.id).future);
+    await _readFuture(profileDisabledRuleIdsProvider(profile.id));
     final notifier = _container.read(
       profileDisabledRuleIdsProvider(profile.id).notifier,
     );

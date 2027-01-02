@@ -1,5 +1,6 @@
 import 'package:fl_clash/common/common.dart';
 import 'package:fl_clash/common/rulekit_api.dart';
+import 'package:fl_clash/core/api/dto.dart' show ProfilePreview;
 import 'package:fl_clash/database/database.dart';
 import 'package:fl_clash/enum/enum.dart';
 import 'package:fl_clash/models/models.dart';
@@ -131,9 +132,18 @@ class _RuleKitBackend implements RuleKitBackend {
       }
       return (groups: groups, nodes: nodes.values.toList());
     }
-    final preview = await _container.read(
-      sourcePreviewProvider(profile.id).future,
+    final hold = _container.listen(
+      sourcePreviewProvider(profile.id),
+      (_, _) {},
     );
+    final ProfilePreview? preview;
+    try {
+      preview = await _container.read(
+        sourcePreviewProvider(profile.id).future,
+      );
+    } finally {
+      hold.close();
+    }
     if (preview == null) return (groups: groups, nodes: const <RuleKitPolicy>[]);
     final groupNames = {for (final group in preview.proxyGroups) group.name};
     for (final group in preview.proxyGroups) {

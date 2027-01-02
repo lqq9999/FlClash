@@ -322,7 +322,7 @@ extension _McpCustomTools on _McpBackend {
     if (scope == 'global') {
       final sub = _container.listen(globalRulesProvider, (_, _) {});
       try {
-        final current = await _container.read(globalRulesProvider.future);
+        final current = await _readFuture(globalRulesProvider);
         final known = {for (final rule in current) rule.rawValue};
         _container.read(globalRulesProvider.notifier).putAll([
           for (final rule in fresh)
@@ -336,7 +336,7 @@ extension _McpCustomTools on _McpBackend {
       final provider = profileRulesProvider(profile!.id);
       final sub = _container.listen(provider, (_, _) {});
       try {
-        final current = await _container.read(provider.future);
+        final current = await _readFuture(provider);
         final known = {for (final rule in current) rule.rawValue};
         _container.read(provider.notifier).putAll([
           for (final rule in fresh)
@@ -380,8 +380,8 @@ extension _McpCustomTools on _McpBackend {
         ),
     ];
     final existing = scope == 'global'
-        ? await _container.read(globalRulesProvider.future)
-        : await _container.read(profileRulesProvider(profile!.id).future);
+        ? await _readFuture(globalRulesProvider)
+        : await _readFuture(profileRulesProvider(profile!.id));
     final seen = {for (final rule in existing) rule.rawValue};
     final fresh = [
       for (final rule in parsed)
@@ -422,9 +422,7 @@ extension _McpCustomTools on _McpBackend {
     Map<String, Object?> args,
   ) async {
     final profile = _ctProfile(args, customOnly: true);
-    final groups = await _container.read(
-      proxyGroupsProvider(profile.id).future,
-    );
+    final groups = await _readFuture(proxyGroupsProvider(profile.id));
     return {
       'profile': profile.realLabel,
       'count': groups.length,
